@@ -2072,6 +2072,112 @@ static void tab_delete(void)
     update_title();
 }
 
+/* Menu contextuel des onglets (clic droit) */
+
+static int g_tabDrag = -1;
+static BOOL g_tabDragging = FALSE;
+static int g_tabDropX = -1;
+
+static void tab_context_menu(void)
+{
+    HMENU m;
+    POINT pt;
+    TCHITTESTINFO ht;
+    int i;
+
+    if (!g_hTab || g_nBooks <= 0) return;
+    GetCursorPos(&pt);
+    memset(&ht, 0, sizeof(ht));
+    ht.pt = pt;
+    ScreenToClient(g_hTab, &ht.pt);
+    i = (int)SendMessageW(g_hTab, TCM_HITTEST, 0, (LPARAM)&ht);
+    if (i >= 0 && i != g_curBook) {
+        tree_save_state();
+        g_curBook = i;
+        TabCtrl_SetCurSel(g_hTab, i);
+        tree_rebuild();
+    }
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_TAB_REN, L"Renommer");
+    AppendMenuW(m, MF_STRING | (g_nBooks > 1 ? 0 : MF_GRAYED),
+        IDM_TAB_DEL, L"Supprimer");
+    SetForegroundWindow(g_hMain);
+    TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hMain, NULL);
+    DestroyMenu(m);
+}
+
+/* Drag & drop des onglets : reordonner les carnets */
+
+static int tab_insert_index(int x)
+{
+    RECT r;
+    int i;
+
+    for (i = 0; i < g_nBooks; i++) {
+        TabCtrl_GetItemRect(g_hTab, i, &r);
+        if (x < (r.left + r.right) / 2) return i;
+    }
+    return g_nBooks;
+}
+
+static int tab_insert_x(int x)
+{
+    RECT r;
+    int i = tab_insert_index(x);
+
+    if (i < g_nBooks) {
+        TabCtrl_GetItemRect(g_hTab, i, &r);
+        return r.left;
+    }
+    TabCtrl_GetItemRect(g_hTab, g_nBooks - 1, &r);
+    return r.right;
+}
+
+static void tab_drag_paint(HWND h)
+{
+    HDC dc;
+    RECT rc;
+    HPEN pen, old;
+
+    if (g_tabDropX < 0) return;
+    dc = GetDC(h);
+    GetClientRect(h, &rc);
+    pen = CreatePen(PS_SOLID, 2,
+        g_dark ? RGB(102, 180, 255) : RGB(0, 102, 204));
+    old = (HPEN)SelectObject(dc, pen);
+    MoveToEx(dc, g_tabDropX, 2, NULL);
+    LineTo(dc, g_tabDropX, rc.bottom - 2);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+    ReleaseDC(h, dc);
+}
+
+static void tab_drop(int from, int x)
+{
+    BOOK *b;
+    int to, dst;
+
+    if (from < 0 || g_nBooks <= 1) return;
+    to = tab_insert_index(x);
+    dst = (from < to) ? to - 1 : to;
+    if (dst < 0 || dst >= g_nBooks || dst == from) return;
+    tree_save_state();
+    b = g_books[from];
+    if (from < dst)
+        memmove(&g_books[from], &g_books[from + 1],
+            sizeof(BOOK *) * (size_t)(dst - from));
+    else
+        memmove(&g_books[dst + 1], &g_books[dst],
+            sizeof(BOOK *) * (size_t)(from - dst));
+    g_books[dst] = b;
+    tabs_rebuild();
+    g_curBook = dst;
+    TabCtrl_SetCurSel(g_hTab, dst);
+    tree_rebuild();
+    g_dirty = TRUE;
+    update_title();
+}
+
 /* ------------------------------------------------------------------ */
 /* Commandes : notes                                                   */
 
@@ -2782,11 +2888,73 @@ static void theme_apply(void)
 
 static LRESULT CALLBACK tab_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-    if (m == WM_ERASEBKGND) {
+    switch (m) {
+    case WM_ERASEBKGND: {
         RECT rc;
         GetClientRect(h, &rc);
         FillRect((HDC)w, &rc, g_hbrMain);
         return 1;
+    }
+    case WM_LBUTTONDOWN: {
+        TCHITTESTINFO ht;
+        LRESULT r;
+
+        r = CallWindowProcW(g_tabOldProc, h, m, w, l);
+        memset(&ht, 0, sizeof(ht));
+        ht.pt.x = (short)LOWORD(l);
+        ht.pt.y = (short)HIWORD(l);
+        g_tabDrag = (int)SendMessageW(h, TCM_HITTEST, 0, (LPARAM)&ht);
+        g_tabDragging = FALSE;
+        g_tabDropX = -1;
+        if (g_tabDrag >= 0 && g_nBooks > 1) SetCapture(h);
+        else g_tabDrag = -1;
+        return r;
+    }
+    case WM_MOUSEMOVE: {
+        if (g_tabDrag >= 0 && (w & MK_LBUTTON)) {
+            RECT r1;
+            POINT pt;
+
+            pt.x = (short)LOWORD(l);
+            pt.y = (short)HIWORD(l);
+            TabCtrl_GetItemRect(g_hTab, g_tabDrag, &r1);
+            if (!g_tabDragging &&
+                (pt.x < r1.left - 8 || pt.x > r1.right + 8))
+                g_tabDragging = TRUE;
+            if (g_tabDragging) {
+                g_tabDropX = tab_insert_x(pt.x);
+                InvalidateRect(h, NULL, TRUE);
+                UpdateWindow(h);
+                tab_drag_paint(h);
+            }
+            return 0;
+        }
+        break;
+    }
+    case WM_LBUTTONUP: {
+        int from = g_tabDrag;
+
+        if (from < 0) break;
+        g_tabDrag = -1;
+        if (!g_tabDragging) {
+            g_tabDropX = -1;
+            ReleaseCapture();
+            break;
+        }
+        g_tabDragging = FALSE;
+        g_tabDropX = -1;
+        InvalidateRect(h, NULL, TRUE);
+        ReleaseCapture();
+        tab_drop(from, (short)LOWORD(l));
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (!(HWND)l) break;
+        g_tabDrag = -1;
+        g_tabDragging = FALSE;
+        g_tabDropX = -1;
+        InvalidateRect(h, NULL, TRUE);
+        break;
     }
     return CallWindowProcW(g_tabOldProc, h, m, w, l);
 }
@@ -3681,6 +3849,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 }
             } else if (nm->code == NM_DBLCLK) {
                 tab_rename();
+            } else if (nm->code == NM_RCLICK) {
+                tab_context_menu();
             }
         } else if (nm->hwndFrom == g_hTree) {
             if (nm->code == TVN_SELCHANGED) {
