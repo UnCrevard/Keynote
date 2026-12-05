@@ -103,7 +103,9 @@ static BOOK **g_books;
 static int    g_nBooks, g_curBook = -1;
 static NOTE  *g_curNote;
 static WCHAR  g_file[MAX_PATH];
-static BOOL   g_dirty, g_loading, g_treeLock, g_drag, g_promptOk;
+static BOOL   g_dirty, g_loading, g_treeLock, g_drag, g_promptOk, g_dragTree;
+static NOTE  *g_dragNote, *g_dropNote;
+static int    g_dropMode;
 static int    g_treeWidth = 230;
 static BOOL   g_wordWrap = TRUE;
 static UINT   g_noteCounter;
@@ -342,6 +344,26 @@ static void note_link_child(NOTE *parent, NOTE *n)
     parent->lastChild = n;
 }
 
+static void note_link_before(NOTE *at, NOTE *n)
+{
+    n->parent = at->parent;
+    n->next = at;
+    n->prev = at->prev;
+    if (at->prev) at->prev->next = n;
+    else if (at->parent) at->parent->firstChild = n;
+    at->prev = n;
+}
+
+static void note_link_after(NOTE *at, NOTE *n)
+{
+    n->parent = at->parent;
+    n->prev = at;
+    n->next = at->next;
+    if (at->next) at->next->prev = n;
+    else if (at->parent) at->parent->lastChild = n;
+    at->next = n;
+}
+
 static void note_unlink(NOTE *n)
 {
     NOTE *p = n->parent;
@@ -499,6 +521,18 @@ static void tree_save_state(void)
     HTREEITEM hSel;
     TVITEMW ti;
     if (!b) return;
+    if (!b->sel && !b->root.firstChild && !g_loading && g_hEdit
+            && GetWindowTextLengthW(g_hEdit) > 0) {
+        WCHAR title[64];
+        NOTE *n;
+        swprintf(title, 64, L"Note %u", ++g_noteCounter);
+        n = note_new(title);
+        note_link_child(&b->root, n);
+        b->sel = n;
+        g_curNote = n;   /* note_capture() copiera le contenu de l'editeur */
+        g_dirty = TRUE;
+        update_title();
+    }
     tree_save_state_rec(b->root.firstChild);
     hSel = TreeView_GetSelection(g_hTree);
     if (hSel) {
@@ -530,6 +564,20 @@ static void tree_rebuild(void)
         TreeView_SelectItem(g_hTree, hSel);   /* declenche TVN_SELCHANGED -> note_show */
     else
         note_show(NULL);                      /* aucune note : editeur vide */
+}
+
+static NOTE *tree_note_from_item(HTREEITEM hItem)
+{
+    TVITEMW ti;
+    BOOK *b;
+    if (!hItem) return NULL;
+    b = cur_book();
+    if (!b) return NULL;
+    memset(&ti, 0, sizeof(ti));
+    ti.mask = TVIF_PARAM | TVIF_HANDLE;
+    ti.hItem = hItem;
+    if (!TreeView_GetItem(g_hTree, &ti) || !ti.lParam) return NULL;
+    return (NOTE *)ti.lParam;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1575,6 +1623,39 @@ static void fmt_sort_lines(void)
     free(out);
 }
 
+/* Copie l'indentation (espaces/tabulations) de la ligne precedente
+ * au debut de la nouvelle ligne apres un appui sur Entree */
+
+static BOOL autoindent_apply(void)
+{
+    CHARRANGE cr;
+    LRESULT i, p;
+    WCHAR *txt, buf[512];
+    size_t n = 0;
+
+    if (!g_hEdit) return FALSE;
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    if (cr.cpMax <= 0 || cr.cpMin != cr.cpMax) return FALSE;
+    txt = xmalloc(((size_t)cr.cpMax + 1) * sizeof(WCHAR));
+    if (!SendMessageW(g_hEdit, EM_GETSELTEXT, 0, (LPARAM)txt)) {
+        free(txt);
+        return FALSE;
+    }
+    for (i = cr.cpMax - 1; i >= 0; i--) {
+        if (txt[i] == L'\r') break;
+        if (txt[i] != L' ' && txt[i] != L'\t') {
+            free(txt);
+            return FALSE;
+        }
+    }
+    p = i + 1;
+    for (i = p; i < cr.cpMax && n < 255; i++) buf[n++] = txt[i];
+    buf[n] = 0;
+    SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)buf);
+    free(txt);
+    return TRUE;
+}
+
 static COLORREF toolbar_ink_color(void)
 {
     CHARFORMAT2W cf;
@@ -2398,7 +2479,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 
         SendMessageW(g_hTab, WM_SETFONT, (WPARAM)hf, TRUE);
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
-        SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE);
+        SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE | ENM_KEYEVENTS);
         SendMessageW(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
         wrap_apply();
         prefs_apply();
@@ -2729,6 +2810,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         NMHDR *nm = (NMHDR *)l;
         if (nm->hwndFrom == g_hEdit) {
             if (nm->code == EN_SELCHANGE) toolbar_sync();
+            else if (nm->code == EN_MSGFILTER) {
+                MSGFILTER *mf = (MSGFILTER *)l;
+                if (mf->msg == WM_KEYDOWN && mf->wParam == VK_RETURN) {
+                    if (autoindent_apply()) return TRUE;
+                }
+            }
         } else if (nm->hwndFrom == g_hTab) {
             if (nm->code == TCN_SELCHANGE) {
                 int i = TabCtrl_GetCurSel(g_hTab);
@@ -2761,10 +2848,83 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             } else if (nm->code == NM_RCLICK) {
                 tree_context_menu();
                 return 0;
+            } else if (nm->code == TVN_BEGINDRAG) {
+                NMTREEVIEWW *ntv = (NMTREEVIEWW *)l;
+                g_dragTree = TRUE;
+                g_dragNote = (NOTE *)ntv->itemNew.lParam;
+                g_dropNote = NULL;
+                g_dropMode = 0;
+                TreeView_SetInsertMarkColor(g_hTree, g_accent);
+                SetCapture(h);
+                return 0;
             }
         }
         break;
     }
+
+    case WM_MOUSEMOVE:
+        if (g_dragTree && g_dragNote) {
+            TVHITTESTINFO ht;
+            NOTE *t;
+            RECT rc;
+            POINT pt;
+            pt.x = (short)LOWORD(l);
+            pt.y = (short)HIWORD(l);
+            MapWindowPoints(h, g_hTree, &pt, 1);
+            memset(&ht, 0, sizeof(ht));
+            ht.pt = pt;
+            SendMessageW(g_hTree, TVM_HITTEST, 0, (LPARAM)&ht);
+            t = tree_note_from_item(ht.hItem);
+            if (t && t != g_dragNote && !note_in_subtree(g_dragNote, t)) {
+                g_dropNote = t;
+                if (!t->firstChild || t->expanded) {
+                    g_dropMode = 0;
+                    TreeView_SetInsertMark(g_hTree, NULL, FALSE);
+                } else {
+                    TreeView_GetItemRect(g_hTree, ht.hItem, &rc, FALSE);
+                    g_dropMode = (pt.y > (rc.top + rc.bottom) / 2) ? 2 : 1;
+                    TreeView_SetInsertMark(g_hTree, ht.hItem, g_dropMode == 2);
+                }
+            } else {
+                g_dropNote = NULL;
+                g_dropMode = 0;
+                TreeView_SetInsertMark(g_hTree, NULL, FALSE);
+            }
+        }
+        return 0;
+
+    case WM_LBUTTONUP:
+        if (g_dragTree && g_dragNote) {
+            NOTE *n = g_dragNote, *t = g_dropNote;
+            int mode = g_dropMode;
+            g_dragTree = FALSE;
+            g_dragNote = NULL;
+            g_dropNote = NULL;
+            g_dropMode = 0;
+            ReleaseCapture();
+            TreeView_SetInsertMark(g_hTree, NULL, FALSE);
+            if (t && t != n && !note_in_subtree(n, t)) {
+                note_unlink(n);
+                if (mode == 0) note_link_child(t, n);
+                else if (mode == 1) note_link_before(t, n);
+                else note_link_after(t, n);
+                cur_book()->sel = n;
+                g_dirty = TRUE;
+                update_title();
+                tree_rebuild();
+            }
+        }
+        return 0;
+
+    case WM_CAPTURECHANGED:
+        if (g_dragTree) {
+            g_dragTree = FALSE;
+            g_dragNote = NULL;
+            g_dropNote = NULL;
+            g_dropMode = 0;
+            TreeView_SetInsertMark(g_hTree, NULL, FALSE);
+        }
+        return 0;
 
     case WM_CLOSE:
         if (confirm_discard()) DestroyWindow(h);
