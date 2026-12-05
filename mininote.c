@@ -35,10 +35,14 @@
 
 #define APP_NAME    L"MiniNote"
 #define MAIN_CLASS  L"MiniNoteMainWnd"
+
+BOOL WINAPI EndMenu(void);
+
 #define SPLIT_CLASS L"MiniNoteSplitter"
 #define PROMPT_CLASS L"MiniNotePrompt"
 #define MENUCLASS    L"MiniNoteMenubar"
 #define MENUBAR_MAX  12
+#define MENUTIMER    1
 #define KNT_MAGIC   "KNT1"
 #define SET_MAGIC   "SET1"
 #define MRU_MAX     8
@@ -132,6 +136,7 @@ static HWND   g_hMenuBar;
 static HMENU  g_menuPop[MENUBAR_MAX];
 static WCHAR  g_menuTxt[MENUBAR_MAX][64];
 static int    g_nMenuPop, g_menuHot = -1, g_menuOpen = -1, g_menuTrack;
+static int    g_menuNext = -1;
 static HACCEL g_hAccel;
 static BOOK **g_books;
 static int    g_nBooks, g_curBook = -1;
@@ -1768,24 +1773,51 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         }
         return 0;
 
+    case WM_TIMER:
+        if (w == MENUTIMER && g_menuOpen >= 0) {
+            POINT pt;
+            int i;
+
+            GetCursorPos(&pt);
+            ScreenToClient(h, &pt);
+            i = menubar_hit(pt.x);
+            if (i >= 0 && i != g_menuOpen) {
+                g_menuNext = i;
+                g_menuHot = i;
+                InvalidateRect(h, NULL, FALSE);
+                EndMenu();
+            }
+        }
+        return 0;
+
     case WM_LBUTTONDOWN: {
         int i = menubar_hit((short)LOWORD(l));
         POINT pt;
         int cmd;
 
         if (i < 0) return 0;
-        g_menuOpen = i;
-        InvalidateRect(h, NULL, FALSE);
-        pt.x = menubar_title_left(i);
-        pt.y = MENU_H;
-        ClientToScreen(h, &pt);
         SetForegroundWindow(g_hMain);
-        cmd = TrackPopupMenu(g_menuPop[i],
-            TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-            pt.x, pt.y, 0, g_hMain, NULL);
-        g_menuOpen = -1;
-        InvalidateRect(h, NULL, FALSE);
-        if (cmd) PostMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+        SetTimer(h, MENUTIMER, 50, NULL);
+        for (;;) {
+            g_menuOpen = i;
+            g_menuNext = -1;
+            InvalidateRect(h, NULL, FALSE);
+            pt.x = menubar_title_left(i);
+            pt.y = MENU_H;
+            ClientToScreen(h, &pt);
+            cmd = TrackPopupMenu(g_menuPop[i],
+                TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x, pt.y, 0, g_hMain, NULL);
+            g_menuOpen = -1;
+            InvalidateRect(h, NULL, FALSE);
+            if (cmd) {
+                PostMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+                break;
+            }
+            if (g_menuNext < 0) break;
+            i = g_menuNext;
+        }
+        KillTimer(h, MENUTIMER);
         return 0;
     }
 
