@@ -788,6 +788,34 @@ bad:
 /* Boite de saisie modale (renommer un onglet)                         */
 
 /* Renvoie le texte saisi (buffer statique) ou NULL si annule. */
+static LRESULT CALLBACK prompt_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_COMMAND:
+        if (LOWORD(w) == IDOK) {
+            GetWindowTextW(GetDlgItem(h, ID_EDIT), g_promptText, 256);
+            g_promptOk = TRUE;
+            g_hPrompt = NULL;
+            DestroyWindow(h);
+            return 0;
+        }
+        if (LOWORD(w) == IDCANCEL) {
+            g_hPrompt = NULL;
+            DestroyWindow(h);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        g_hPrompt = NULL;
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        if (g_hPrompt == h) g_hPrompt = NULL;
+        break;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
 static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label, const WCHAR *def)
 {
     static BOOL registered = FALSE;
@@ -802,7 +830,7 @@ static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label,
     if (!registered) {
         WNDCLASSW wc;
         memset(&wc, 0, sizeof(wc));
-        wc.lpfnWndProc = DefWindowProcW;
+        wc.lpfnWndProc = prompt_proc;
         wc.hInstance = g_hInst;
         wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
         wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
