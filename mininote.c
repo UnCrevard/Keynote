@@ -1947,7 +1947,6 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
         { FVIRTKEY | FCONTROL,        'D',       IDM_EDIT_DUP },
         { FVIRTKEY | FCONTROL,        'F',       IDM_EDIT_FIND },
-        { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
         { FVIRTKEY | FALT,            VK_UP,     IDM_NOTE_UP },
         { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
         { FVIRTKEY | FALT,            VK_LEFT,   IDM_NOTE_LEFT },
@@ -3903,6 +3902,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
                 if (kd->wVKey == VK_SPACE) {
                     note_rename();
+                    return 1;
+                }
+                if (kd->wVKey == VK_DELETE && g_curNote) {
+                    note_delete();
                     return 1;
                 }
                 if (shift) {
