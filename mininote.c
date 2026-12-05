@@ -184,6 +184,7 @@ static void   fmt_font(void);
 static void   prefs_apply(void);
 static void   prefs_init_path(void);
 static void   settings_open(void);
+static BOOL   prefs_pick_color(COLORREF *val);
 static void   prefs_bgcolor(void);
 static void   prefs_textcolor(void);
 static void   prefs_font(void);
@@ -1839,8 +1840,7 @@ static void fmt_size_from_combo(void)
 {
     WCHAR buf[16];
     CHARFORMAT2W cf;
-    HDC hdc;
-    int dpi, pts, idx;
+    int pts, idx;
 
     if (!g_hEdit || g_tbSync) return;
     idx = (int)SendMessageW(g_hSizeCombo, CB_GETCURSEL, 0, 0);
@@ -1852,9 +1852,6 @@ static void fmt_size_from_combo(void)
     }
     pts = _wtoi(buf);
     if (pts < 1 || pts > 1000) return;
-    hdc = GetDC(NULL);
-    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
-    ReleaseDC(NULL, hdc);
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_SIZE;
