@@ -46,8 +46,10 @@
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 #define NO_PARENT   0xFFFFFFFFu
-#define TAB_H       30
-#define TOOL_H      30
+
+typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
+#define TAB_H       24
+#define TOOL_H      24
 #define SPLIT_W     5
 #define ID_EDIT     100
 #define PREFS_CLASS L"MiniNotePrefs"
@@ -63,12 +65,13 @@
 #define IDP_PATH    509
 #define IDP_BBROWSE 510
 #define IDP_BDEF    511
+#define IDP_AINDENT 512
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
-    IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT,
+    IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_NOTE_UP, IDM_NOTE_DOWN, IDM_NOTE_LEFT, IDM_NOTE_RIGHT,
@@ -121,6 +124,7 @@ static NOTE  *g_dragNote, *g_dropNote;
 static int    g_dropMode;
 static int    g_treeWidth = 230;
 static BOOL   g_wordWrap = TRUE;
+static BOOL   g_autoIndent = TRUE;
 static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
@@ -185,6 +189,7 @@ static void   prefs_apply(void);
 static void   prefs_init_path(void);
 static void   settings_open(void);
 static BOOL   prefs_pick_color(COLORREF *val);
+static FN_SETWINDOWTHEME theme_set_window_theme(void);
 static void   prefs_bgcolor(void);
 static void   prefs_textcolor(void);
 static void   prefs_font(void);
@@ -1156,6 +1161,10 @@ static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             prefs_save();
             prefs_path_update(h);
             return 0;
+        case IDP_AINDENT:
+            g_autoIndent = IsDlgButtonChecked(h, IDP_AINDENT) == BST_CHECKED;
+            prefs_save();
+            return 0;
         case IDOK:
         case IDCANCEL:
             g_hPrefs = NULL;
@@ -1213,7 +1222,7 @@ static void settings_open(void)
         registered = TRUE;
     }
 
-    rc.left = 0; rc.top = 0; rc.right = 450; rc.bottom = 500;
+    rc.left = 0; rc.top = 0; rc.right = 450; rc.bottom = 540;
     AdjustWindowRectEx(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
 
     g_hPrefs = CreateWindowExW(0, PREFS_CLASS, L"Parametres",
@@ -1227,43 +1236,53 @@ static void settings_open(void)
     prefs_ctl(g_hPrefs, L"BUTTON", L"Police de l'interface...",
         WS_TABSTOP | BS_OWNERDRAW, 24, 36, 200, 28, IDP_UIFONT);
 
-    c = prefs_ctl(g_hPrefs, L"STATIC", L"Notes (style par defaut)", 0, 14, 82, 250, 20, 0);
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Edition", 0, 14, 74, 200, 20, 0);
+    SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
+    c = prefs_ctl(g_hPrefs, L"BUTTON", L"Indentation automatique (Entree)",
+        WS_TABSTOP | BS_AUTOCHECKBOX, 24, 98, 260, 22, IDP_AINDENT);
+    SendMessageW(c, BM_SETCHECK, g_autoIndent ? BST_CHECKED : BST_UNCHECKED, 0);
+    {
+        FN_SETWINDOWTHEME swt = theme_set_window_theme();
+        if (swt && g_dark) swt(c, L"DarkMode_Explorer", NULL);
+    }
+
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Notes (style par defaut)", 0, 14, 132, 250, 20, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur de fond...",
-        WS_TABSTOP | BS_OWNERDRAW, 24, 106, 200, 28, IDP_NBK);
+        WS_TABSTOP | BS_OWNERDRAW, 24, 156, 200, 28, IDP_NBK);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur du texte...",
-        WS_TABSTOP | BS_OWNERDRAW, 234, 106, 200, 28, IDP_NTXT);
+        WS_TABSTOP | BS_OWNERDRAW, 234, 156, 200, 28, IDP_NTXT);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Police...",
-        WS_TABSTOP | BS_OWNERDRAW, 24, 142, 200, 28, IDP_NFONT);
+        WS_TABSTOP | BS_OWNERDRAW, 24, 192, 200, 28, IDP_NFONT);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Reinitialiser",
-        WS_TABSTOP | BS_OWNERDRAW, 234, 142, 200, 28, IDP_NRESET);
+        WS_TABSTOP | BS_OWNERDRAW, 234, 192, 200, 28, IDP_NRESET);
 
-    c = prefs_ctl(g_hPrefs, L"STATIC", L"Arbre", 0, 14, 188, 200, 20, 0);
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Arbre", 0, 14, 238, 200, 20, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur de fond...",
-        WS_TABSTOP | BS_OWNERDRAW, 24, 212, 200, 28, IDP_TBK);
+        WS_TABSTOP | BS_OWNERDRAW, 24, 262, 200, 28, IDP_TBK);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur du texte...",
-        WS_TABSTOP | BS_OWNERDRAW, 234, 212, 200, 28, IDP_TTXT);
+        WS_TABSTOP | BS_OWNERDRAW, 234, 262, 200, 28, IDP_TTXT);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Police...",
-        WS_TABSTOP | BS_OWNERDRAW, 24, 248, 200, 28, IDP_TFONT);
+        WS_TABSTOP | BS_OWNERDRAW, 24, 298, 200, 28, IDP_TFONT);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Reinitialiser",
-        WS_TABSTOP | BS_OWNERDRAW, 234, 248, 200, 28, IDP_TRESET);
+        WS_TABSTOP | BS_OWNERDRAW, 234, 298, 200, 28, IDP_TRESET);
 
-    c = prefs_ctl(g_hPrefs, L"STATIC", L"Sauvegarde des versions (illimitees)", 0, 14, 294, 320, 20, 0);
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Sauvegarde des versions (illimitees)", 0, 14, 344, 320, 20, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
     prefs_ctl(g_hPrefs, L"STATIC", L"Dossier des versions :",
-        0, 24, 322, 200, 18, 0);
+        0, 24, 372, 200, 18, 0);
     c = prefs_ctl(g_hPrefs, L"EDIT", L"",
-        WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 24, 344, 280, 24, IDP_PATH);
+        WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 24, 394, 280, 24, IDP_PATH);
     SendMessageW(c, EM_SETREADONLY, TRUE, 0);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Parcourir...",
-        WS_TABSTOP | BS_OWNERDRAW, 314, 342, 120, 28, IDP_BBROWSE);
+        WS_TABSTOP | BS_OWNERDRAW, 314, 392, 120, 28, IDP_BBROWSE);
     prefs_ctl(g_hPrefs, L"BUTTON", L"A cote du fichier",
-        WS_TABSTOP | BS_OWNERDRAW, 24, 376, 160, 28, IDP_BDEF);
+        WS_TABSTOP | BS_OWNERDRAW, 24, 426, 160, 28, IDP_BDEF);
     prefs_path_update(g_hPrefs);
 
     prefs_ctl(g_hPrefs, L"BUTTON", L"Fermer",
-        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 420, 98, 30, IDCANCEL);
+        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 468, 98, 30, IDCANCEL);
 
     EnableWindow(g_hMain, FALSE);
     ShowWindow(g_hPrefs, SW_SHOW);
@@ -1337,6 +1356,7 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_EDIT_DEL,   L"&Supprimer");
     menu_sep(m);
     menu_item(m, IDM_EDIT_ALL,   L"Tout &selectionner\tCtrl+A");
+    menu_item(m, IDM_EDIT_DUP,   L"&Dupliquer la ligne\tCtrl+D");
     menu_item(m, IDM_EDIT_SORT,  L"&Trier les lignes...");
     menu_popup(mb, m, L"&Edition");
 
@@ -1405,6 +1425,7 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'C',       IDM_EDIT_COPY },
         { FVIRTKEY | FCONTROL,        'V',       IDM_EDIT_PASTE },
         { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
+        { FVIRTKEY | FCONTROL,        'D',       IDM_EDIT_DUP },
         { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
         { FVIRTKEY | FALT,            VK_UP,     IDM_NOTE_UP },
         { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
@@ -1700,40 +1721,40 @@ static void toolbar_create(HWND parent)
 
     g_hFontCombo = CreateWindowExW(0, L"COMBOBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_SORT,
-        4, 3, 210, 240, parent, (HMENU)(INT_PTR)IDT_FONT, g_hInst, NULL);
+        4, 1, 210, 240, parent, (HMENU)(INT_PTR)IDT_FONT, g_hInst, NULL);
     g_hSizeCombo = CreateWindowExW(0, L"COMBOBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWN,
-        220, 3, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
+        220, 1, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
 
     g_hBoldBtn = CreateWindowExW(0, L"BUTTON", L"B",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        284, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
+        284, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
     g_hItalBtn = CreateWindowExW(0, L"BUTTON", L"I",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        312, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
+        312, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
     g_hUndBtn = CreateWindowExW(0, L"BUTTON", L"U",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        340, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
+        340, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
     g_hStrikeBtn = CreateWindowExW(0, L"BUTTON", L"S",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        368, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
+        368, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
 
     g_hAlignL = CreateWindowExW(0, L"BUTTON", L"\x2190",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        404, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
+        404, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
     g_hAlignC = CreateWindowExW(0, L"BUTTON", L"\x2261",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        432, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
+        432, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
     g_hAlignR = CreateWindowExW(0, L"BUTTON", L"\x2192",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        460, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
+        460, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
 
     g_hInkBtn = CreateWindowExW(0, L"BUTTON", L"A",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        496, 3, 46, 24, parent, (HMENU)(INT_PTR)IDT_INK, g_hInst, NULL);
+        496, 1, 46, 22, parent, (HMENU)(INT_PTR)IDT_INK, g_hInst, NULL);
     g_hBkgBtn = CreateWindowExW(0, L"BUTTON", L"F",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        546, 3, 46, 24, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
+        546, 1, 46, 22, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
 
     hdc = GetDC(NULL);
     memset(&lf, 0, sizeof(lf));
@@ -1860,6 +1881,40 @@ static void fmt_size_from_combo(void)
     g_dirty = TRUE;
     update_title();
     toolbar_sync();
+}
+
+/* Duplique la ligne du curseur (Ctrl+D) */
+
+static void fmt_dup_line(void)
+{
+    CHARRANGE cr;
+    WCHAR *line, *ins;
+    int ln, ls, len, got;
+    LRESULT pos;
+
+    if (!g_hEdit) return;
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    ln = (int)SendMessageW(g_hEdit, EM_LINEFROMCHAR, (WPARAM)cr.cpMax, 0);
+    ls = (int)SendMessageW(g_hEdit, EM_LINEINDEX, (WPARAM)ln, 0);
+    if (ls < 0) return;
+    len = (int)SendMessageW(g_hEdit, EM_LINELENGTH, (WPARAM)ls, 0);
+    if (len < 0) len = 0;
+    line = xmalloc(((size_t)len + 2) * sizeof(WCHAR));
+    ins = xmalloc(((size_t)len + 3) * sizeof(WCHAR));
+    *(WORD *)line = (WORD)len;
+    got = (int)SendMessageW(g_hEdit, EM_GETLINE, (WPARAM)ln, (LPARAM)line);
+    if (got < 0) got = 0;
+    line[got] = 0;
+    ins[0] = L'\r';
+    memcpy(ins + 1, line, ((size_t)got + 1) * sizeof(WCHAR));
+    pos = ls + got;
+    SendMessageW(g_hEdit, EM_SETSEL, (WPARAM)pos, (LPARAM)pos);
+    SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)ins);
+    SendMessageW(g_hEdit, EM_SETSEL, (WPARAM)(pos + 1 + got), (LPARAM)(pos + 1 + got));
+    g_dirty = TRUE;
+    update_title();
+    free(line);
+    free(ins);
 }
 
 /* Tri les lignes de la selection (ordre alphabetique, insensible a la casse) */
@@ -2092,8 +2147,6 @@ static void fmt_font(void)
 /* ------------------------------------------------------------------ */
 /* Theme (mode sombre / clair du systeme)                              */
 
-typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
-
 typedef BOOL (WINAPI *FN_ALLOWDARK)(BOOL);
 
 static void allow_dark_mode_app(void)
@@ -2316,6 +2369,7 @@ static void prefs_save(void)
     prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
     WritePrivateProfileStringW(L"ui", L"FontFace", g_uiFace, g_iniPath);
     prefs_put_uint(L"ui", L"FontPts", g_uiPts);
+    prefs_put_uint(L"editor", L"AutoIndent", g_autoIndent);
     WritePrivateProfileStringW(L"backup", L"Dir", g_backupDir, g_iniPath);
 }
 
@@ -2343,6 +2397,7 @@ static void prefs_load(void)
     g_treeHeight = 0;
     g_treeEffects = 0;
     g_backupDir[0] = 0;
+    g_autoIndent = TRUE;
     g_dark = prefs_is_dark();
     g_autoNotes = prefs_get_uint(L"theme", L"AutoNotes", 1);
     g_autoTree = prefs_get_uint(L"theme", L"AutoTree", 1);
@@ -2378,6 +2433,7 @@ static void prefs_load(void)
     g_uiPts = prefs_get_uint(L"ui", L"FontPts", 0);
     if (g_uiPts > 72) g_uiPts = 72;
     GetPrivateProfileStringW(L"backup", L"Dir", L"", g_backupDir, MAX_PATH, g_iniPath);
+    g_autoIndent = prefs_get_uint(L"editor", L"AutoIndent", g_autoIndent);
 }
 
 static BOOL prefs_pick_color(COLORREF *val)
@@ -2744,7 +2800,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (g_hTab) {
             g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
                 (LONG_PTR)(INT_PTR)tab_proc);
-            SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(20, 6));
+            SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(12, 3));
         }
 
         g_hTree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
@@ -2865,6 +2921,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             EnableMenuItem(m, IDM_EDIT_PASTE,
                 SendMessageW(g_hEdit, EM_CANPASTE, 0, 0) ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(m, IDM_EDIT_ALL, g_curNote ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_DUP, g_curNote ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(m, IDM_EDIT_SORT, hasSel ? MF_ENABLED : MF_GRAYED);
         }
         break;
@@ -2909,6 +2966,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             break;
         }
         case IDM_EDIT_SORT: fmt_sort_lines(); break;
+        case IDM_EDIT_DUP: fmt_dup_line(); break;
         case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; wrap_apply(); break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
@@ -3103,7 +3161,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             else if (nm->code == EN_MSGFILTER) {
                 MSGFILTER *mf = (MSGFILTER *)l;
                 if (mf->msg == WM_KEYDOWN && mf->wParam == VK_RETURN) {
-                    if (autoindent_apply()) return TRUE;
+                    if (g_autoIndent && autoindent_apply()) return TRUE;
                 }
             }
         } else if (nm->hwndFrom == g_hTab) {
