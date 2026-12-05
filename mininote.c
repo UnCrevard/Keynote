@@ -59,7 +59,8 @@ enum {
     IDM_VIEW_WRAP,
     IDM_ABOUT,
     IDM_PREF_BK, IDM_PREF_TXTCOL, IDM_PREF_FONT, IDM_PREF_RESET,
-    IDM_PREF_TREE_BK, IDM_PREF_TREE_TXTCOL, IDM_PREF_TREE_FONT, IDM_PREF_TREE_RESET
+    IDM_PREF_TREE_BK, IDM_PREF_TREE_TXTCOL, IDM_PREF_TREE_FONT, IDM_PREF_TREE_RESET,
+    IDM_PREF_UIFONT
 };
 
 enum {
@@ -107,6 +108,8 @@ static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
 static WCHAR  g_iniPath[MAX_PATH];
+static WCHAR  g_uiFace[LF_FACESIZE];
+static UINT   g_uiPts;
 static WCHAR  g_mru[MRU_MAX][MAX_PATH];
 static int    g_nMru;
 static HMENU  g_hFileMenu;
@@ -168,6 +171,7 @@ static void   prefs_font(void);
 static void   prefs_reset(void);
 static void   prefs_load(void);
 static void   prefs_save(void);
+static void   prefs_uifont(void);
 static void   tree_prefs_apply(void);
 static void   tree_prefs_font(void);
 static void   tree_prefs_reset(void);
@@ -871,10 +875,11 @@ static void ui_font_create(void)
 
     ReleaseDC(NULL, hdc);
     memset(&lf, 0, sizeof(lf));
-    lf.lfHeight = -MulDiv(9, dpi, 72);
+    lf.lfHeight = -MulDiv(g_uiPts ? (int)g_uiPts : 9, dpi, 72);
     lf.lfWeight = FW_NORMAL;
     lf.lfCharSet = DEFAULT_CHARSET;
-    lstrcpynW(lf.lfFaceName, L"Segoe UI", LF_FACESIZE);
+    if (g_uiFace[0]) lstrcpynW(lf.lfFaceName, g_uiFace, LF_FACESIZE);
+    else lstrcpynW(lf.lfFaceName, L"Segoe UI", LF_FACESIZE);
     g_hUiFont = CreateFontIndirectW(&lf);
 }
 
@@ -1017,6 +1022,8 @@ static HMENU build_menubar(void)
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Afficha&ge");
 
     m = CreatePopupMenu();
+    menu_item(m, IDM_PREF_UIFONT, L"Police de l'interface...");
+    menu_sep(m);
     n = CreatePopupMenu();
     menu_item(n, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
     menu_item(n, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
@@ -1438,10 +1445,16 @@ static void fmt_size_from_combo(void)
     WCHAR buf[16];
     CHARFORMAT2W cf;
     HDC hdc;
-    int dpi, pts;
+    int dpi, pts, idx;
 
     if (!g_hEdit || g_tbSync) return;
-    GetWindowTextW(g_hSizeCombo, buf, 16);
+    idx = (int)SendMessageW(g_hSizeCombo, CB_GETCURSEL, 0, 0);
+    if (idx >= 0) {
+        buf[0] = 0;
+        SendMessageW(g_hSizeCombo, CB_GETLBTEXT, idx, (LPARAM)buf);
+    } else {
+        GetWindowTextW(g_hSizeCombo, buf, 16);
+    }
     pts = _wtoi(buf);
     if (pts < 1 || pts > 1000) return;
     hdc = GetDC(NULL);
@@ -1454,6 +1467,7 @@ static void fmt_size_from_combo(void)
     SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     g_dirty = TRUE;
     update_title();
+    toolbar_sync();
 }
 
 static COLORREF toolbar_ink_color(void)
@@ -1793,6 +1807,8 @@ static void prefs_save(void)
     WritePrivateProfileStringW(L"tree", L"FontFace", g_treeFace, g_iniPath);
     prefs_put_uint(L"tree", L"FontHeight",  g_treeHeight);
     prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
+    WritePrivateProfileStringW(L"ui", L"FontFace", g_uiFace, g_iniPath);
+    prefs_put_uint(L"ui", L"FontPts", g_uiPts);
 }
 
 static void prefs_init_path(void)
@@ -1849,6 +1865,9 @@ static void prefs_load(void)
     g_treeHeight = prefs_get_uint(L"tree", L"FontHeight", 0);
     g_treeEffects = prefs_get_uint(L"tree", L"FontEffects", 0);
     prefs_get_str(L"tree", L"FontFace", g_treeFace);
+    prefs_get_str(L"ui", L"FontFace", g_uiFace);
+    g_uiPts = prefs_get_uint(L"ui", L"FontPts", 0);
+    if (g_uiPts > 72) g_uiPts = 72;
 }
 
 static BOOL prefs_pick_color(COLORREF *val)
@@ -1924,6 +1943,73 @@ static void prefs_font(void)
     if (lf.lfStrikeOut) g_defEffects |= CFE_STRIKEOUT;
     prefs_apply();
     prefs_save();
+}
+
+static void ui_font_refresh(void)
+{
+    LOGFONTW lf;
+    HFONT old, *fb[4];
+
+    old = g_hUiFont;
+    ui_font_create();
+    if (!g_hUiFont) g_hUiFont = old;
+    if (g_hUiFont != old && old) DeleteObject(old);
+
+    if (!g_hTab) return;
+    SendMessageW(g_hTab, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    SendMessageW(g_hFontCombo, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    SendMessageW(g_hSizeCombo, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    if (GetObjectW(g_hUiFont, sizeof(LOGFONTW), &lf)) {
+        int i;
+        fb[0] = &g_hFontB; fb[1] = &g_hFontI; fb[2] = &g_hFontU; fb[3] = &g_hFontS;
+        for (i = 0; i < 4; i++) {
+            LOGFONTW t = lf;
+            if (i == 0) t.lfWeight = FW_BOLD;
+            else if (i == 1) t.lfItalic = TRUE;
+            else if (i == 2) t.lfUnderline = TRUE;
+            else t.lfStrikeOut = TRUE;
+            if (*fb[i]) DeleteObject(*fb[i]);
+            *fb[i] = CreateFontIndirectW(&t);
+        }
+    }
+    SendMessageW(g_hBoldBtn, WM_SETFONT, (WPARAM)g_hFontB, TRUE);
+    SendMessageW(g_hItalBtn, WM_SETFONT, (WPARAM)g_hFontI, TRUE);
+    SendMessageW(g_hUndBtn, WM_SETFONT, (WPARAM)g_hFontU, TRUE);
+    SendMessageW(g_hStrikeBtn, WM_SETFONT, (WPARAM)g_hFontS, TRUE);
+    SendMessageW(g_hAlignL, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    SendMessageW(g_hAlignC, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    SendMessageW(g_hAlignR, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    tree_prefs_apply();
+    InvalidateRect(g_hMain, NULL, TRUE);
+}
+
+static void prefs_uifont(void)
+{
+    LOGFONTW lf;
+    CHOOSEFONTW chf;
+    HDC hdc;
+    int dpi;
+
+    hdc = GetDC(NULL);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    ReleaseDC(NULL, hdc);
+
+    memset(&lf, 0, sizeof(lf));
+    if (g_hUiFont) GetObjectW(g_hUiFont, sizeof(LOGFONTW), &lf);
+    else lf.lfHeight = -MulDiv(9, dpi, 72);
+
+    memset(&chf, 0, sizeof(chf));
+    chf.lStructSize = sizeof(chf);
+    chf.hwndOwner = g_hMain;
+    chf.lpLogFont = &lf;
+    chf.Flags = CF_SCREENFONTS | CF_EFFECTS | CF_INITTOLOGFONTSTRUCT | CF_SCALABLEONLY;
+    if (!ChooseFontW(&chf)) return;
+
+    lstrcpynW(g_uiFace, lf.lfFaceName, LF_FACESIZE);
+    g_uiPts = (UINT)MulDiv(-lf.lfHeight, 72, dpi);
+    if (!g_uiPts) g_uiPts = 9;
+    prefs_save();
+    ui_font_refresh();
 }
 
 static void prefs_reset(void)
@@ -2275,6 +2361,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDT_ALIGN_R: fmt_align(PFA_RIGHT); break;
         case IDT_INK:    fmt_color(); break;
         case IDT_BKG:   fmt_back_color(); break;
+        case IDM_PREF_UIFONT: prefs_uifont(); break;
         case IDM_PREF_BK:     prefs_bgcolor(); break;
         case IDM_PREF_TXTCOL: prefs_textcolor(); break;
         case IDM_PREF_FONT:   prefs_font(); break;
@@ -2343,7 +2430,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             mi->itemWidth = a.cx + b.cx + 40;
             mi->itemHeight = (a.cy > b.cy ? a.cy : b.cy) + 10;
         } else {
-            mi->itemWidth = 1;
+            mi->itemWidth = 280;
             mi->itemHeight = 9;
         }
         return TRUE;
@@ -2365,6 +2452,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             RECT rc3 = d->rcItem;
             HFONT of;
 
+            if (!bar) {
+                InflateRect(&rc3, 2, 2);
+                rc3.right += 60;
+            }
             br = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : GetSysColor(COLOR_MENU));
             FillRect(d->hDC, &rc3, br);
             DeleteObject(br);
@@ -2392,7 +2483,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 DrawTextW(d->hDC, txt, -1, &rc3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             } else {
                 const WCHAR *tb = wcsrchr(txt, L'\t');
-                RECT ri = rc3, ra = rc3;
+                RECT ri = d->rcItem, ra = d->rcItem;
                 if (chk) {
                     RECT ck = rc3;
                     ck.left += 8;
