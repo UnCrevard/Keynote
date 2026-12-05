@@ -57,6 +57,7 @@ enum {
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
+    IDM_NOTE_UP, IDM_NOTE_DOWN, IDM_NOTE_LEFT, IDM_NOTE_RIGHT,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
     IDM_VIEW_WRAP,
     IDM_ABOUT,
@@ -1081,6 +1082,11 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_NOTE_SUB, L"Nouvelle &sous-note\tCtrl+Maj+N");
     menu_item(m, IDM_NOTE_REN, L"&Renommer\tF2");
     menu_item(m, IDM_NOTE_DEL, L"&Supprimer\tSuppr");
+    menu_sep(m);
+    menu_item(m, IDM_NOTE_UP,    L"&Monter\tAlt+Haut");
+    menu_item(m, IDM_NOTE_DOWN,  L"&Descendre\tAlt+Bas");
+    menu_item(m, IDM_NOTE_LEFT,  L"&Diminuer le niveau\tAlt+Gauche");
+    menu_item(m, IDM_NOTE_RIGHT, L"Au&menter le niveau\tAlt+Droite");
     menu_popup(mb, m, L"&Notes");
 
     m = CreatePopupMenu();
@@ -1144,6 +1150,10 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
         { FVIRTKEY,                   VK_F2,     IDM_NOTE_REN },
         { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
+        { FVIRTKEY | FALT,            VK_UP,     IDM_NOTE_UP },
+        { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
+        { FVIRTKEY | FALT,            VK_LEFT,   IDM_NOTE_LEFT },
+        { FVIRTKEY | FALT,            VK_RIGHT,  IDM_NOTE_RIGHT },
     };
     g_hAccel = CreateAcceleratorTableW(acc, sizeof(acc) / sizeof(acc[0]));
 }
@@ -1317,6 +1327,34 @@ static void note_add(BOOL asChild)
     update_title();
 }
 
+/* Deplace la note selectionnee : 0 = monter, 1 = descendre,
+ * 2 = diminuer le niveau, 3 = augmenter le niveau */
+
+static void note_move(int dir)
+{
+    BOOK *b = cur_book();
+    NOTE *n, *t, *p;
+
+    if (!b) return;
+    tree_save_state();
+    n = b->sel;
+    if (!n) return;
+    t = (dir == 2) ? n->parent : n->prev;
+    if (dir == 1) t = n->next;
+    if (!t || t == &b->root) return;
+    note_unlink(n);
+    if (dir == 0) note_link_before(t, n);
+    else if (dir == 1) note_link_after(t, n);
+    else if (dir == 2) note_link_after(t, n);
+    else note_link_child(t, n);
+    for (p = n->parent; p != &b->root; p = p->parent) p->expanded = TRUE;
+    b->sel = n;
+    tree_rebuild();
+    SetFocus(g_hTree);
+    g_dirty = TRUE;
+    update_title();
+}
+
 static void note_rename(void)
 {
     NOTE *n = g_curNote;
@@ -1372,6 +1410,11 @@ static void tree_context_menu(void)
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_NOTE_REN, L"Renommer");
     AppendMenuW(m, MF_STRING, IDM_NOTE_DEL, L"Supprimer");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_NOTE_UP, L"Monter");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_DOWN, L"Descendre");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_LEFT, L"Diminuer le niveau");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_RIGHT, L"Augmenter le niveau");
     TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hMain, NULL);
     DestroyMenu(m);
 }
@@ -2539,6 +2582,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         EnableMenuItem(m, IDM_NOTE_SUB, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_NOTE_REN, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_NOTE_DEL, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_UP, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_DOWN, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_LEFT, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_RIGHT, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_FMT_BOLD, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_FMT_ITAL, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_FMT_UND, selOk ? MF_ENABLED : MF_GRAYED);
@@ -2579,6 +2626,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_NOTE_SUB: note_add(TRUE); break;
         case IDM_NOTE_REN: note_rename(); break;
         case IDM_NOTE_DEL: note_delete(); break;
+        case IDM_NOTE_UP: note_move(0); break;
+        case IDM_NOTE_DOWN: note_move(1); break;
+        case IDM_NOTE_LEFT: note_move(2); break;
+        case IDM_NOTE_RIGHT: note_move(3); break;
         case IDM_FMT_BOLD:  fmt_toggle(CFM_BOLD, CFE_BOLD); break;
         case IDM_FMT_ITAL:  fmt_toggle(CFM_ITALIC, CFE_ITALIC); break;
         case IDM_FMT_UND:   fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
