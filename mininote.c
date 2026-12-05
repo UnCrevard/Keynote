@@ -1070,6 +1070,7 @@ static HMENU build_menubar(void)
     m = CreatePopupMenu();
     menu_item(m, IDM_ABOUT, L"&A propos de MiniNote...");
     menu_popup(mb, m, L"&?");
+    AppendMenuW(mb, MF_OWNERDRAW | MF_GRAYED, 0, (LPWSTR)L"");
 
     return mb;
 }
@@ -1796,7 +1797,7 @@ static void theme_apply(void)
     if (g_hbrAccent) DeleteObject(g_hbrAccent);
     if (g_hbrCtl) DeleteObject(g_hbrCtl);
     if (g_hbrMenu) DeleteObject(g_hbrMenu);
-    g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(55, 55, 55) : RGB(255, 255, 255));
+    g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(38, 62, 89) : RGB(229, 241, 251));
     g_hbrMenu = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : GetSysColor(COLOR_MENU));
     g_accent = ui_accent_color();
     g_hbrAccent = CreateSolidBrush(g_accent);
@@ -1815,8 +1816,13 @@ static void theme_apply(void)
     if (swt) {
         swt(g_hTree, g_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
         if (g_hFontCombo) {
+            HWND ce;
             swt(g_hFontCombo, g_dark ? L"DarkMode_Cf" : L"", NULL);
             swt(g_hSizeCombo, g_dark ? L"DarkMode_Cf" : L"", NULL);
+            ce = GetWindow(g_hFontCombo, GW_CHILD);
+            if (ce) swt(ce, g_dark ? L"DarkMode_Cf" : L"", NULL);
+            ce = GetWindow(g_hSizeCombo, GW_CHILD);
+            if (ce) swt(ce, g_dark ? L"DarkMode_Cf" : L"", NULL);
         }
     }
     set_edit_bg(g_defBk);
@@ -2414,6 +2420,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     }
 
     case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
         if (g_dark && g_hbrCtl) {
             SetBkColor((HDC)w, RGB(43, 43, 43));
@@ -2585,7 +2592,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             if (tb) GetTextExtentPoint32W(dc, tb + 1, lstrlenW(tb + 1), &b);
             SelectObject(dc, of);
             ReleaseDC(g_hMain, dc);
-            mi->itemWidth = a.cx + b.cx + 40;
+            mi->itemWidth = txt[0] ? (a.cx + b.cx + 40) : 4000;
             mi->itemHeight = (a.cy > b.cy ? a.cy : b.cy) + 10;
         } else {
             mi->itemWidth = 280;
