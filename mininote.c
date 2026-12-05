@@ -116,6 +116,10 @@ static HWND   g_hFontCombo, g_hSizeCombo;
 static HWND   g_hBoldBtn, g_hItalBtn, g_hUndBtn, g_hStrikeBtn;
 static HWND   g_hAlignL, g_hAlignC, g_hAlignR, g_hInkBtn, g_hBkgBtn;
 static HFONT  g_hFontB, g_hFontI, g_hFontU, g_hFontS;
+static HFONT  g_hUiFont;
+static HBRUSH g_hbrTabSel, g_hbrAccent, g_hbrCtl;
+static COLORREF g_accent;
+static WNDPROC g_tabOldProc;
 static BOOL   g_tbSync;
 static COLORREF g_defBk = RGB(255, 255, 255);
 static COLORREF g_defText = RGB(0, 0, 0);
@@ -853,11 +857,26 @@ static LRESULT CALLBACK prompt_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     return DefWindowProcW(h, msg, w, l);
 }
 
+static void ui_font_create(void)
+{
+    LOGFONTW lf;
+    HDC hdc = GetDC(NULL);
+    int dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+
+    ReleaseDC(NULL, hdc);
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = -MulDiv(9, dpi, 72);
+    lf.lfWeight = FW_NORMAL;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(lf.lfFaceName, L"Segoe UI", LF_FACESIZE);
+    g_hUiFont = CreateFontIndirectW(&lf);
+}
+
 static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label, const WCHAR *def)
 {
     static BOOL registered = FALSE;
     RECT rc;
-    HFONT hf = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT hf = g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     HWND ctl;
     MSG msg;
 
@@ -1232,7 +1251,7 @@ static void toolbar_create(HWND parent)
 {
     HDC hdc;
     LOGFONTW lf, bf;
-    HFONT gui = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT gui = g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     static const int sizes[] = { 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 36, 48, 72 };
     WCHAR buf[16];
     int i;
@@ -1543,6 +1562,38 @@ static void fmt_font(void)
 
 typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 
+typedef BOOL (WINAPI *FN_ALLOWDARK)(BOOL);
+
+static void allow_dark_mode_app(void)
+{
+    static BOOL done;
+    HMODULE m;
+
+    if (done) return;
+    done = TRUE;
+    m = LoadLibraryW(L"uxtheme.dll");
+    if (m) {
+        FN_ALLOWDARK f = (FN_ALLOWDARK)(void *)GetProcAddress(m, MAKEINTRESOURCEA(135));
+        if (f) f(TRUE);
+    }
+}
+
+static COLORREF ui_accent_color(void)
+{
+    HKEY k;
+    DWORD v = 0, type = 0, sz = sizeof(v);
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM",
+            0, KEY_QUERY_VALUE, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, L"AccentColor", NULL, &type, (BYTE *)&v, &sz) != ERROR_SUCCESS
+                || type != REG_DWORD)
+            v = 0;
+        RegCloseKey(k);
+    }
+    if (!v) return g_dark ? RGB(76, 194, 255) : RGB(0, 120, 215);
+    return RGB(v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF);
+}
+
 static FN_SETWINDOWTHEME theme_set_window_theme(void)
 {
     static FN_SETWINDOWTHEME fn;
@@ -1583,8 +1634,16 @@ static void theme_apply(void)
 {
     FN_SETWINDOWTHEME swt;
 
+    allow_dark_mode_app();
     if (g_hbrMain) DeleteObject(g_hbrMain);
     g_hbrMain = CreateSolidBrush(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
+    if (g_hbrTabSel) DeleteObject(g_hbrTabSel);
+    if (g_hbrAccent) DeleteObject(g_hbrAccent);
+    if (g_hbrCtl) DeleteObject(g_hbrCtl);
+    g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : RGB(255, 255, 255));
+    g_accent = ui_accent_color();
+    g_hbrAccent = CreateSolidBrush(g_accent);
+    g_hbrCtl = g_dark ? CreateSolidBrush(RGB(43, 43, 43)) : NULL;
     if (g_hMain) apply_dark_titlebar(g_hMain, g_dark);
     if (g_autoNotes) {
         g_defBk = g_dark ? RGB(30, 30, 30) : RGB(255, 255, 255);
@@ -1596,10 +1655,30 @@ static void theme_apply(void)
     }
     if (!g_hTree || !g_hEdit) return;
     swt = theme_set_window_theme();
-    if (swt) swt(g_hTree, g_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+    if (swt) {
+        swt(g_hTree, g_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+        if (g_hFontCombo) {
+            swt(g_hFontCombo, g_dark ? L"DarkMode_Cf" : L"", NULL);
+            swt(g_hSizeCombo, g_dark ? L"DarkMode_Cf" : L"", NULL);
+        }
+    }
     set_edit_bg(g_defBk);
     tree_prefs_apply();
-    InvalidateRect(g_hMain, NULL, TRUE);
+    if (g_hMain) InvalidateRect(g_hMain, NULL, TRUE);
+    if (g_hTab) InvalidateRect(g_hTab, NULL, TRUE);
+}
+
+/* Onglets : dessin plat moderne + fond suit le theme */
+
+static LRESULT CALLBACK tab_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_ERASEBKGND) {
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect((HDC)w, &rc, g_hbrMain);
+        return 1;
+    }
+    return CallWindowProcW(g_tabOldProc, h, m, w, l);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1848,7 +1927,7 @@ static void tree_prefs_apply(void)
         lstrcpynW(lf.lfFaceName, g_treeFace, LF_FACESIZE);
         g_hTreeFont = CreateFontIndirectW(&lf);
     }
-    hf = g_hTreeFont ? g_hTreeFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    hf = g_hTreeFont ? g_hTreeFont : g_hUiFont;
     SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
     InvalidateRect(g_hTree, NULL, TRUE);
 }
@@ -1971,17 +2050,24 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 {
     switch (msg) {
     case WM_CREATE: {
-        HFONT hf = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HFONT hf;
         RECT rc;
         LPCWSTR richCls = L"RICHEDIT50W";
         GetClientRect(h, &rc);
+        ui_font_create();
+        hf = g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
         g_hTab = CreateWindowExW(0, WC_TABCONTROLW, NULL,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_OWNERDRAWFIXED,
             0, TOOL_H, rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
+        if (g_hTab) {
+            g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
+                (LONG_PTR)(INT_PTR)tab_proc);
+            SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(20, 6));
+        }
 
-        g_hTree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, NULL,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TVS_HASLINES | TVS_LINESATROOT |
+        g_hTree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS |
             TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_EDITLABELS,
             0, TOOL_H + TAB_H, g_treeWidth, rc.bottom - TOOL_H - TAB_H,
             h, (HMENU)(INT_PTR)2, g_hInst, NULL);
@@ -1995,7 +2081,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             LoadLibraryW(L"Riched20.dll");
             richCls = L"RichEdit20W";
         }
-        g_hEdit = CreateWindowExW(WS_EX_CLIENTEDGE, richCls, NULL,
+        g_hEdit = CreateWindowExW(0, richCls, NULL,
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL |
             ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
             g_treeWidth + SPLIT_W, TOOL_H + TAB_H,
@@ -2028,6 +2114,15 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         FillRect(hdc, &rc, g_hbrMain);
         return 1;
     }
+
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLOREDIT:
+        if (g_dark && g_hbrCtl) {
+            SetBkColor((HDC)w, RGB(43, 43, 43));
+            SetTextColor((HDC)w, RGB(240, 240, 240));
+            return (LRESULT)g_hbrCtl;
+        }
+        break;
 
     case WM_SETTINGCHANGE:
         if (l && lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet") == 0) {
@@ -2153,6 +2248,31 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         RECT rc2;
         WCHAR ch = L'A';
 
+        if (d->CtlType == ODT_TAB) {
+            WCHAR txt[128];
+            TCITEMW ti;
+            BOOL sel = (d->itemState & ODS_SELECTED) != 0;
+            RECT rc3 = d->rcItem, bar;
+            FillRect(d->hDC, &rc3, g_hbrMain);
+            if (sel) {
+                FillRect(d->hDC, &rc3, g_hbrTabSel);
+                bar = rc3;
+                bar.top = bar.bottom - 3;
+                FillRect(d->hDC, &bar, g_hbrAccent);
+            }
+            memset(&ti, 0, sizeof(ti));
+            ti.mask = TCIF_TEXT;
+            ti.pszText = txt;
+            ti.cchTextMax = 128;
+            txt[0] = 0;
+            if (TabCtrl_GetItem(d->hwndItem, d->itemID, &ti)) {
+                SetBkMode(d->hDC, TRANSPARENT);
+                SetTextColor(d->hDC, sel ? (g_dark ? RGB(240, 240, 240) : RGB(0, 0, 0))
+                                         : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
+                DrawTextW(d->hDC, txt, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            return TRUE;
+        }
         if (d->CtlType != ODT_BUTTON) break;
         if (d->CtlID == IDT_INK) c = toolbar_ink_color();
         else if (d->CtlID == IDT_BKG) c = toolbar_bk_color();
