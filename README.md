@@ -9,7 +9,7 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 - **Editeur RTF** (RichEdit) : gras, italique, souligne, couleurs, polices...
 - **Parametres** : couleur de fond, couleur du texte et police par defaut
   appliquees aux nouvelles notes ; meme chose pour l'arbre de notes
-  (persistees dans le registre).
+  (persistees dans `mininote.ini`, cree dans le dossier de lancement).
 - **Fichier .notes** : tout le carnet (onglets + arbres + contenu RTF de chaque note)
   dans un seul fichier binaire (les anciens fichiers .knt restent ouvrables).
 

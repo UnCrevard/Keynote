@@ -1134,7 +1134,7 @@ static void fmt_font(void)
 /* ------------------------------------------------------------------ */
 /* Parametres : style par defaut des notes                             */
 
-#define PREFS_KEY L"Software\\MiniNote"
+#define PREFS_FILE L"mininote.ini"
 
 static void prefs_apply(void)
 {
@@ -1156,52 +1156,58 @@ static void prefs_apply(void)
     SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
 }
 
+static void prefs_put_color(const WCHAR *sec, const WCHAR *name, COLORREF c)
+{
+    WCHAR buf[8];
+
+    swprintf(buf, 8, L"%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
+    WritePrivateProfileStringW(sec, name, buf, PREFS_FILE);
+}
+
+static void prefs_put_uint(const WCHAR *sec, const WCHAR *name, UINT v)
+{
+    WCHAR buf[16];
+
+    swprintf(buf, 16, L"%u", v);
+    WritePrivateProfileStringW(sec, name, buf, PREFS_FILE);
+}
+
+static UINT prefs_get_uint(const WCHAR *sec, const WCHAR *name, UINT def)
+{
+    return GetPrivateProfileIntW(sec, name, def, PREFS_FILE);
+}
+
+static void prefs_get_str(const WCHAR *sec, const WCHAR *name, WCHAR *out)
+{
+    GetPrivateProfileStringW(sec, name, L"", out, LF_FACESIZE, PREFS_FILE);
+}
+
+static COLORREF prefs_get_color(const WCHAR *sec, const WCHAR *name, COLORREF def)
+{
+    WCHAR buf[16];
+    unsigned r, g, b;
+
+    GetPrivateProfileStringW(sec, name, L"", buf, 16, PREFS_FILE);
+    if (swscanf(buf, L"%2x%2x%2x", &r, &g, &b) == 3) return RGB(r, g, b);
+    return def;
+}
+
 static void prefs_save(void)
 {
-    HKEY k;
-
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, PREFS_KEY, 0, NULL,
-            REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS)
-        return;
-    RegSetValueExW(k, L"BkColor",     0, REG_DWORD, (const BYTE *)&g_defBk,     sizeof(g_defBk));
-    RegSetValueExW(k, L"TextColor",   0, REG_DWORD, (const BYTE *)&g_defText,   sizeof(g_defText));
-    RegSetValueExW(k, L"FontFace",    0, REG_SZ,    (const BYTE *)g_defFace,
-                   (DWORD)((wcslen(g_defFace) + 1) * sizeof(WCHAR)));
-    RegSetValueExW(k, L"FontHeight",  0, REG_DWORD, (const BYTE *)&g_defHeight, sizeof(g_defHeight));
-    RegSetValueExW(k, L"FontEffects", 0, REG_DWORD, (const BYTE *)&g_defEffects, sizeof(g_defEffects));
-    RegSetValueExW(k, L"TreeBkColor",   0, REG_DWORD, (const BYTE *)&g_treeBk,     sizeof(g_treeBk));
-    RegSetValueExW(k, L"TreeTextColor", 0, REG_DWORD, (const BYTE *)&g_treeText,   sizeof(g_treeText));
-    RegSetValueExW(k, L"TreeFontFace",  0, REG_SZ,    (const BYTE *)g_treeFace,
-                   (DWORD)((wcslen(g_treeFace) + 1) * sizeof(WCHAR)));
-    RegSetValueExW(k, L"TreeFontHeight",  0, REG_DWORD, (const BYTE *)&g_treeHeight,  sizeof(g_treeHeight));
-    RegSetValueExW(k, L"TreeFontEffects", 0, REG_DWORD, (const BYTE *)&g_treeEffects, sizeof(g_treeEffects));
-    RegCloseKey(k);
-}
-
-static DWORD prefs_get_dw(HKEY k, const WCHAR *name, DWORD def)
-{
-    DWORD v = def, type = 0, sz = sizeof(v);
-
-    if (RegQueryValueExW(k, name, NULL, &type, (BYTE *)&v, &sz) != ERROR_SUCCESS || type != REG_DWORD)
-        return def;
-    return v;
-}
-
-static void prefs_get_str(HKEY k, const WCHAR *name, WCHAR *out)
-{
-    DWORD type = 0, sz = LF_FACESIZE * sizeof(WCHAR);
-
-    out[0] = 0;
-    if (RegQueryValueExW(k, name, NULL, &type, (BYTE *)out, &sz) != ERROR_SUCCESS || type != REG_SZ)
-        out[0] = 0;
-    else
-        out[LF_FACESIZE - 1] = 0;
+    prefs_put_color(L"notes", L"BkColor",    g_defBk);
+    prefs_put_color(L"notes", L"TextColor",  g_defText);
+    WritePrivateProfileStringW(L"notes", L"FontFace", g_defFace, PREFS_FILE);
+    prefs_put_uint(L"notes", L"FontHeight",  g_defHeight);
+    prefs_put_uint(L"notes", L"FontEffects", g_defEffects);
+    prefs_put_color(L"tree", L"BkColor",    g_treeBk);
+    prefs_put_color(L"tree", L"TextColor",  g_treeText);
+    WritePrivateProfileStringW(L"tree", L"FontFace", g_treeFace, PREFS_FILE);
+    prefs_put_uint(L"tree", L"FontHeight",  g_treeHeight);
+    prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
 }
 
 static void prefs_load(void)
 {
-    HKEY k;
-
     g_defBk = RGB(255, 255, 255);
     g_defText = RGB(0, 0, 0);
     g_defFace[0] = 0;
@@ -1212,19 +1218,20 @@ static void prefs_load(void)
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, PREFS_KEY, 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS)
+    if (GetFileAttributesW(PREFS_FILE) == INVALID_FILE_ATTRIBUTES) {
+        prefs_save();
         return;
-    g_defBk = prefs_get_dw(k, L"BkColor", RGB(255, 255, 255));
-    g_defText = prefs_get_dw(k, L"TextColor", RGB(0, 0, 0));
-    g_defHeight = prefs_get_dw(k, L"FontHeight", 0);
-    g_defEffects = prefs_get_dw(k, L"FontEffects", 0);
-    prefs_get_str(k, L"FontFace", g_defFace);
-    g_treeBk = prefs_get_dw(k, L"TreeBkColor", GetSysColor(COLOR_WINDOW));
-    g_treeText = prefs_get_dw(k, L"TreeTextColor", GetSysColor(COLOR_WINDOWTEXT));
-    g_treeHeight = prefs_get_dw(k, L"TreeFontHeight", 0);
-    g_treeEffects = prefs_get_dw(k, L"TreeFontEffects", 0);
-    prefs_get_str(k, L"TreeFontFace", g_treeFace);
-    RegCloseKey(k);
+    }
+    g_defBk = prefs_get_color(L"notes", L"BkColor", RGB(255, 255, 255));
+    g_defText = prefs_get_color(L"notes", L"TextColor", RGB(0, 0, 0));
+    g_defHeight = prefs_get_uint(L"notes", L"FontHeight", 0);
+    g_defEffects = prefs_get_uint(L"notes", L"FontEffects", 0);
+    prefs_get_str(L"notes", L"FontFace", g_defFace);
+    g_treeBk = prefs_get_color(L"tree", L"BkColor", GetSysColor(COLOR_WINDOW));
+    g_treeText = prefs_get_color(L"tree", L"TextColor", GetSysColor(COLOR_WINDOWTEXT));
+    g_treeHeight = prefs_get_uint(L"tree", L"FontHeight", 0);
+    g_treeEffects = prefs_get_uint(L"tree", L"FontEffects", 0);
+    prefs_get_str(L"tree", L"FontFace", g_treeFace);
 }
 
 static BOOL prefs_pick_color(COLORREF *val)
