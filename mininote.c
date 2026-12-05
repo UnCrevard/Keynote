@@ -76,6 +76,7 @@ typedef struct NOTE {
     UINT    rtfLen;
     BOOL    expanded;       /* etat d'expansion dans l'arbre          */
     HTREEITEM hItem;
+    LONG    selStart, selEnd; /* position du curseur dans l'editeur   */
 } NOTE;
 
 typedef struct BOOK {
@@ -408,6 +409,12 @@ static void note_capture(void)
     free(g_curNote->rtf);
     g_curNote->rtf = b.data;
     g_curNote->rtfLen = b.data ? b.len : 0;
+    {
+        CHARRANGE cr;
+        SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+        g_curNote->selStart = (LONG)cr.cpMin;
+        g_curNote->selEnd = (LONG)cr.cpMax;
+    }
 }
 
 /* Affiche une note dans l'editeur. */
@@ -428,6 +435,13 @@ static void note_show(NOTE *n)
     } else {
         SetWindowTextW(g_hEdit, L"");
         prefs_apply();
+    }
+    if (n) {
+        CHARRANGE cr;
+        cr.cpMin = n->selStart;
+        cr.cpMax = n->selEnd;
+        SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+        SendMessageW(g_hEdit, EM_SCROLLCARET, 0, 0);
     }
     g_loading = FALSE;
 }
