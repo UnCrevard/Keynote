@@ -118,6 +118,8 @@ static HWND   g_hFontCombo, g_hSizeCombo;
 static HWND   g_hBoldBtn, g_hItalBtn, g_hUndBtn, g_hStrikeBtn;
 static HWND   g_hAlignL, g_hAlignC, g_hAlignR, g_hInkBtn, g_hBkgBtn;
 static HFONT  g_hFontB, g_hFontI, g_hFontU, g_hFontS;
+static BOOL   g_tbBold, g_tbItal, g_tbUnd, g_tbStrike;
+static WORD   g_tbAlign;
 static HFONT  g_hUiFont;
 static HBRUSH g_hbrTabSel, g_hbrAccent, g_hbrCtl;
 static COLORREF g_accent;
@@ -170,6 +172,8 @@ static void   tree_prefs_apply(void);
 static void   tree_prefs_font(void);
 static void   tree_prefs_reset(void);
 static void   mru_add(const WCHAR *path);
+static void   menu_item(HMENU m, UINT id, const WCHAR *txt);
+static void   menu_sep(HMENU m);
 static void   theme_apply(void);
 static HMENU  build_menubar(void);
 static void   build_accel(void);
@@ -271,16 +275,16 @@ static void mru_update_menu(void)
     while (GetMenuItemCount(g_hFileMenu) > 4)
         DeleteMenu(g_hFileMenu, 4, MF_BYPOSITION);
     if (g_nMru > 0) {
-        AppendMenuW(g_hFileMenu, MF_SEPARATOR, 0, NULL);
+        menu_sep(g_hFileMenu);
         for (i = 0; i < g_nMru; i++) {
             base = wcsrchr(g_mru[i], L'\\');
             if (!base) base = wcsrchr(g_mru[i], L'/');
             base = base ? base + 1 : g_mru[i];
-            AppendMenuW(g_hFileMenu, MF_STRING, IDM_MRU_FIRST + i, base);
+            menu_item(g_hFileMenu, IDM_MRU_FIRST + i, base);
         }
     }
-    AppendMenuW(g_hFileMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(g_hFileMenu, MF_STRING, IDM_EXIT, L"&Quitter");
+    menu_sep(g_hFileMenu);
+    menu_item(g_hFileMenu, IDM_EXIT, L"&Quitter");
 }
 
 static void mru_add(const WCHAR *path)
@@ -957,65 +961,80 @@ static void wrap_apply(void)
 /* ------------------------------------------------------------------ */
 /* Menus, accelerateurs                                                */
 
+static void menu_item(HMENU m, UINT id, const WCHAR *txt)
+{
+    AppendMenuW(m, MF_STRING | MF_OWNERDRAW, id, (LPWSTR)txt);
+}
+
+static void menu_sep(HMENU m)
+{
+    AppendMenuW(m, MF_OWNERDRAW, 0, NULL);
+}
+
+static HFONT ui_menu_font(void)
+{
+    return g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+}
+
 static HMENU build_menubar(void)
 {
     HMENU mb = CreateMenu();
     HMENU m, n;
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_NEWDOC,  L"&Nouveau");
-    AppendMenuW(m, MF_STRING, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
-    AppendMenuW(m, MF_STRING, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
-    AppendMenuW(m, MF_STRING, IDM_SAVEAS,  L"Enregistrer &sous...");
+    menu_item(m, IDM_NEWDOC,  L"&Nouveau");
+    menu_item(m, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
+    menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
+    menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Fichier");
     g_hFileMenu = m;
     mru_update_menu();
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");
-    AppendMenuW(m, MF_STRING, IDM_TAB_REN, L"&Renommer l'onglet...");
-    AppendMenuW(m, MF_STRING, IDM_TAB_DEL, L"&Supprimer l'onglet");
+    menu_item(m, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");
+    menu_item(m, IDM_TAB_REN, L"&Renommer l'onglet...");
+    menu_item(m, IDM_TAB_DEL, L"&Supprimer l'onglet");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Onglets");
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_NOTE_NEW, L"Nouvelle &note\tCtrl+N");
-    AppendMenuW(m, MF_STRING, IDM_NOTE_SUB, L"Nouvelle &sous-note\tCtrl+Maj+N");
-    AppendMenuW(m, MF_STRING, IDM_NOTE_REN, L"&Renommer\tF2");
-    AppendMenuW(m, MF_STRING, IDM_NOTE_DEL, L"&Supprimer\tSuppr");
+    menu_item(m, IDM_NOTE_NEW, L"Nouvelle &note\tCtrl+N");
+    menu_item(m, IDM_NOTE_SUB, L"Nouvelle &sous-note\tCtrl+Maj+N");
+    menu_item(m, IDM_NOTE_REN, L"&Renommer\tF2");
+    menu_item(m, IDM_NOTE_DEL, L"&Supprimer\tSuppr");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Notes");
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_FMT_BOLD,  L"&Gras\tCtrl+B");
-    AppendMenuW(m, MF_STRING, IDM_FMT_ITAL,  L"&Italique\tCtrl+I");
-    AppendMenuW(m, MF_STRING, IDM_FMT_UND,   L"&Souligne\tCtrl+U");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, IDM_FMT_COLOR, L"&Couleur...");
-    AppendMenuW(m, MF_STRING, IDM_FMT_FONT,  L"&Police...");
+    menu_item(m, IDM_FMT_BOLD,  L"&Gras\tCtrl+B");
+    menu_item(m, IDM_FMT_ITAL,  L"&Italique\tCtrl+I");
+    menu_item(m, IDM_FMT_UND,   L"&Souligne\tCtrl+U");
+    menu_sep(m);
+    menu_item(m, IDM_FMT_COLOR, L"&Couleur...");
+    menu_item(m, IDM_FMT_FONT,  L"&Police...");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Fo&rmat");
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_VIEW_WRAP, L"Retour a la ligne automatique\tCtrl+W");
+    menu_item(m, IDM_VIEW_WRAP, L"Retour a la ligne automatique\tCtrl+W");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Afficha&ge");
 
     m = CreatePopupMenu();
     n = CreatePopupMenu();
-    AppendMenuW(n, MF_STRING, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
-    AppendMenuW(n, MF_STRING, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
-    AppendMenuW(n, MF_STRING, IDM_PREF_FONT,   L"&Police par defaut...");
-    AppendMenuW(n, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(n, MF_STRING, IDM_PREF_RESET,  L"&Reinitialiser");
+    menu_item(n, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
+    menu_item(n, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
+    menu_item(n, IDM_PREF_FONT,   L"&Police par defaut...");
+    menu_sep(n);
+    menu_item(n, IDM_PREF_RESET,  L"&Reinitialiser");
     AppendMenuW(m, MF_POPUP, (UINT_PTR)n, L"&Notes");
     n = CreatePopupMenu();
-    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_BK,     L"Couleur de &fond...");
-    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_TXTCOL, L"Couleur du &texte...");
-    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_FONT,   L"&Police...");
-    AppendMenuW(n, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_RESET,  L"&Reinitialiser");
+    menu_item(n, IDM_PREF_TREE_BK,     L"Couleur de &fond...");
+    menu_item(n, IDM_PREF_TREE_TXTCOL, L"Couleur du &texte...");
+    menu_item(n, IDM_PREF_TREE_FONT,   L"&Police...");
+    menu_sep(n);
+    menu_item(n, IDM_PREF_TREE_RESET,  L"&Reinitialiser");
     AppendMenuW(m, MF_POPUP, (UINT_PTR)n, L"&Arbre");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Param&etres");
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_ABOUT, L"&A propos de MiniNote...");
+    menu_item(m, IDM_ABOUT, L"&A propos de MiniNote...");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&?");
 
     return mb;
@@ -1284,26 +1303,26 @@ static void toolbar_create(HWND parent)
         220, 3, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
 
     g_hBoldBtn = CreateWindowExW(0, L"BUTTON", L"B",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         284, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
     g_hItalBtn = CreateWindowExW(0, L"BUTTON", L"I",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         312, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
     g_hUndBtn = CreateWindowExW(0, L"BUTTON", L"U",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         340, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
     g_hStrikeBtn = CreateWindowExW(0, L"BUTTON", L"S",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         368, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
 
     g_hAlignL = CreateWindowExW(0, L"BUTTON", L"\x2190",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         404, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
     g_hAlignC = CreateWindowExW(0, L"BUTTON", L"\x2261",
-        WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         432, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
     g_hAlignR = CreateWindowExW(0, L"BUTTON", L"\x2192",
-        WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         460, 3, 26, 24, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
 
     g_hInkBtn = CreateWindowExW(0, L"BUTTON", L"A",
@@ -1365,23 +1384,21 @@ static void toolbar_sync(void)
         swprintf(buf, 16, L"%d", pts);
         SetWindowTextW(g_hSizeCombo, buf);
     }
-    SendMessageW(g_hBoldBtn, BM_SETCHECK,
-        (cf.dwEffects & CFE_BOLD) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_hItalBtn, BM_SETCHECK,
-        (cf.dwEffects & CFE_ITALIC) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_hUndBtn, BM_SETCHECK,
-        (cf.dwEffects & CFE_UNDERLINE) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_hStrikeBtn, BM_SETCHECK,
-        (cf.dwEffects & CFE_STRIKEOUT) ? BST_CHECKED : BST_UNCHECKED, 0);
+    g_tbBold = (cf.dwEffects & CFE_BOLD) != 0;
+    g_tbItal = (cf.dwEffects & CFE_ITALIC) != 0;
+    g_tbUnd = (cf.dwEffects & CFE_UNDERLINE) != 0;
+    g_tbStrike = (cf.dwEffects & CFE_STRIKEOUT) != 0;
     memset(&pf, 0, sizeof(pf));
     pf.cbSize = sizeof(pf);
     SendMessageW(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
-    SendMessageW(g_hAlignL, BM_SETCHECK,
-        (pf.wAlignment != PFA_CENTER && pf.wAlignment != PFA_RIGHT) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_hAlignC, BM_SETCHECK,
-        (pf.wAlignment == PFA_CENTER) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_hAlignR, BM_SETCHECK,
-        (pf.wAlignment == PFA_RIGHT) ? BST_CHECKED : BST_UNCHECKED, 0);
+    g_tbAlign = pf.wAlignment;
+    InvalidateRect(g_hBoldBtn, NULL, TRUE);
+    InvalidateRect(g_hItalBtn, NULL, TRUE);
+    InvalidateRect(g_hUndBtn, NULL, TRUE);
+    InvalidateRect(g_hStrikeBtn, NULL, TRUE);
+    InvalidateRect(g_hAlignL, NULL, TRUE);
+    InvalidateRect(g_hAlignC, NULL, TRUE);
+    InvalidateRect(g_hAlignR, NULL, TRUE);
     g_tbSync = FALSE;
 }
 
@@ -2063,6 +2080,52 @@ static LRESULT CALLBACK split_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     return DefWindowProcW(h, msg, w, l);
 }
 
+/* Boutons de la barre d'outils : dessin plat suit le theme */
+
+static void tb_button_draw(DRAWITEMSTRUCT *d)
+{
+    WCHAR glyph[2];
+    HFONT f, of;
+    RECT rc = d->rcItem;
+    BOOL checked = FALSE;
+    COLORREF tx;
+    HBRUSH br;
+
+    glyph[1] = 0;
+    f = g_hUiFont;
+    switch (d->CtlID) {
+    case IDT_BOLD:    checked = g_tbBold;   glyph[0] = L'B'; f = g_hFontB; break;
+    case IDT_ITAL:    checked = g_tbItal;   glyph[0] = L'I'; f = g_hFontI; break;
+    case IDT_UND:     checked = g_tbUnd;    glyph[0] = L'U'; f = g_hFontU; break;
+    case IDT_STRIKE:  checked = g_tbStrike; glyph[0] = L'S'; f = g_hFontS; break;
+    case IDT_ALIGN_L: checked = (g_tbAlign != PFA_CENTER && g_tbAlign != PFA_RIGHT); glyph[0] = 0x2190; break;
+    case IDT_ALIGN_C: checked = (g_tbAlign == PFA_CENTER); glyph[0] = 0x2261; break;
+    case IDT_ALIGN_R: checked = (g_tbAlign == PFA_RIGHT);  glyph[0] = 0x2192; break;
+    default:          glyph[0] = L'?'; break;
+    }
+
+    br = CreateSolidBrush(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
+    FillRect(d->hDC, &rc, br);
+    DeleteObject(br);
+    if (d->itemState & ODS_SELECTED) {
+        br = CreateSolidBrush(g_dark ? RGB(60, 60, 60) : RGB(200, 200, 200));
+        FillRect(d->hDC, &rc, br);
+        DeleteObject(br);
+    }
+    if (checked) {
+        br = CreateSolidBrush(g_accent);
+        FrameRect(d->hDC, &rc, br);
+        DeleteObject(br);
+    }
+    tx = checked ? g_accent : (g_dark ? RGB(220, 220, 220) : RGB(30, 30, 30));
+    SetTextColor(d->hDC, tx);
+    SetBkMode(d->hDC, TRANSPARENT);
+    of = (HFONT)SelectObject(d->hDC, f ? f : ui_menu_font());
+    DrawTextW(d->hDC, glyph, 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(d->hDC, of);
+    if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &rc);
+}
+
 /* ------------------------------------------------------------------ */
 /* Fenetre principale                                                  */
 
@@ -2264,6 +2327,28 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         }
         return 0;
 
+    case WM_MEASUREITEM: {
+        MEASUREITEMSTRUCT *mi = (MEASUREITEMSTRUCT *)l;
+        if (mi->CtlType != ODT_MENU) break;
+        if (mi->itemData) {
+            const WCHAR *txt = (const WCHAR *)mi->itemData;
+            const WCHAR *tb = wcsrchr(txt, L'\t');
+            HDC dc = GetDC(g_hMain);
+            HFONT of = (HFONT)SelectObject(dc, ui_menu_font());
+            SIZE a = {0, 0}, b = {0, 0};
+            GetTextExtentPoint32W(dc, txt, tb ? (int)(tb - txt) : lstrlenW(txt), &a);
+            if (tb) GetTextExtentPoint32W(dc, tb + 1, lstrlenW(tb + 1), &b);
+            SelectObject(dc, of);
+            ReleaseDC(g_hMain, dc);
+            mi->itemWidth = a.cx + b.cx + 40;
+            mi->itemHeight = (a.cy > b.cy ? a.cy : b.cy) + 10;
+        } else {
+            mi->itemWidth = 1;
+            mi->itemHeight = 9;
+        }
+        return TRUE;
+    }
+
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)l;
         COLORREF c, tx;
@@ -2271,6 +2356,61 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         RECT rc2;
         WCHAR ch = L'A';
 
+        if (d->CtlType == ODT_MENU) {
+            const WCHAR *txt = (const WCHAR *)d->itemData;
+            BOOL bar = (HMENU)d->hwndItem == GetMenu(h);
+            BOOL hot = (d->itemState & ODS_SELECTED) != 0;
+            BOOL gray = (d->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
+            BOOL chk = (d->itemState & ODS_CHECKED) != 0;
+            RECT rc3 = d->rcItem;
+            HFONT of;
+
+            br = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : GetSysColor(COLOR_MENU));
+            FillRect(d->hDC, &rc3, br);
+            DeleteObject(br);
+            if (!txt) {
+                rc3.top = (rc3.top + rc3.bottom) / 2;
+                rc3.bottom = rc3.top + 1;
+                rc3.left += 10;
+                rc3.right -= 10;
+                br = CreateSolidBrush(g_dark ? RGB(70, 70, 70) : GetSysColor(COLOR_GRAYTEXT));
+                FillRect(d->hDC, &rc3, br);
+                DeleteObject(br);
+                return TRUE;
+            }
+            if (hot && !gray) {
+                br = CreateSolidBrush(g_dark ? RGB(63, 63, 63) : RGB(205, 232, 255));
+                FillRect(d->hDC, &rc3, br);
+                DeleteObject(br);
+            }
+            tx = gray ? (g_dark ? RGB(120, 120, 120) : GetSysColor(COLOR_GRAYTEXT))
+                      : (g_dark ? RGB(240, 240, 240) : GetSysColor(COLOR_MENUTEXT));
+            SetBkMode(d->hDC, TRANSPARENT);
+            SetTextColor(d->hDC, tx);
+            of = (HFONT)SelectObject(d->hDC, ui_menu_font());
+            if (bar) {
+                DrawTextW(d->hDC, txt, -1, &rc3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                const WCHAR *tb = wcsrchr(txt, L'\t');
+                RECT ri = rc3, ra = rc3;
+                if (chk) {
+                    RECT ck = rc3;
+                    ck.left += 8;
+                    ck.right = ck.left + 20;
+                    DrawTextW(d->hDC, L"\x2713", 1, &ck, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+                ri.left += 30;
+                ri.right -= 10;
+                DrawTextW(d->hDC, txt, tb ? (int)(tb - txt) : -1, &ri,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                if (tb) {
+                    ra.right -= 10;
+                    DrawTextW(d->hDC, tb + 1, -1, &ra, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                }
+            }
+            SelectObject(d->hDC, of);
+            return TRUE;
+        }
         if (d->CtlType == ODT_TAB) {
             WCHAR txt[128];
             TCITEMW ti;
@@ -2297,9 +2437,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             return TRUE;
         }
         if (d->CtlType != ODT_BUTTON) break;
+        if (d->CtlID != IDT_INK && d->CtlID != IDT_BKG) {
+            tb_button_draw(d);
+            return TRUE;
+        }
         if (d->CtlID == IDT_INK) c = toolbar_ink_color();
-        else if (d->CtlID == IDT_BKG) c = toolbar_bk_color();
-        else break;
+        else c = toolbar_bk_color();
         rc2 = d->rcItem;
         InflateRect(&rc2, -3, -3);
         br = CreateSolidBrush(c);
