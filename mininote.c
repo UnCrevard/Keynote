@@ -46,7 +46,8 @@ enum {
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
-    IDM_ABOUT
+    IDM_ABOUT,
+    IDM_PREF_BK, IDM_PREF_TXTCOL, IDM_PREF_FONT, IDM_PREF_RESET
 };
 
 /* ------------------------------------------------------------------ */
@@ -86,6 +87,11 @@ static int    g_treeWidth = 230;
 static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
+static COLORREF g_defBk = RGB(255, 255, 255);
+static COLORREF g_defText = RGB(0, 0, 0);
+static WCHAR  g_defFace[LF_FACESIZE];
+static UINT   g_defHeight;          /* en twips, 0 = valeur par defaut */
+static DWORD  g_defEffects;
 
 /* ------------------------------------------------------------------ */
 /* Prototypes                                                          */
@@ -109,6 +115,13 @@ static void   tree_context_menu(void);
 static void   fmt_toggle(DWORD mask, DWORD effect);
 static void   fmt_color(void);
 static void   fmt_font(void);
+static void   prefs_apply(void);
+static void   prefs_bgcolor(void);
+static void   prefs_textcolor(void);
+static void   prefs_font(void);
+static void   prefs_reset(void);
+static void   prefs_load(void);
+static void   prefs_save(void);
 static HMENU  build_menubar(void);
 static void   build_accel(void);
 
@@ -301,6 +314,7 @@ static void note_show(NOTE *n)
         SendMessageW(g_hEdit, EM_STREAMIN, SF_RTF, (LPARAM)&es);
     } else {
         SetWindowTextW(g_hEdit, L"");
+        prefs_apply();
     }
     g_loading = FALSE;
 }
@@ -760,6 +774,14 @@ static HMENU build_menubar(void)
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Fo&rmat");
 
     m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
+    AppendMenuW(m, MF_STRING, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
+    AppendMenuW(m, MF_STRING, IDM_PREF_FONT,   L"&Police par defaut...");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_PREF_RESET,  L"&Reinitialiser");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Param&etres");
+
+    m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, IDM_ABOUT, L"&A propos de MiniNote...");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&?");
 
@@ -1092,6 +1114,156 @@ static void fmt_font(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Parametres : style par defaut des notes                             */
+
+#define PREFS_KEY L"Software\\MiniNote"
+
+static void prefs_apply(void)
+{
+    CHARFORMAT2W cf;
+
+    SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0, g_defBk);
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR;
+    cf.crTextColor = g_defText;
+    if (g_defFace[0]) {
+        cf.dwMask |= CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC |
+                     CFM_UNDERLINE | CFM_STRIKEOUT;
+        lstrcpynW(cf.szFaceName, g_defFace, LF_FACESIZE);
+        cf.yHeight = g_defHeight ? (LONG)g_defHeight : 220;
+        cf.dwEffects = g_defEffects;
+    }
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+}
+
+static void prefs_save(void)
+{
+    HKEY k;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, PREFS_KEY, 0, NULL,
+            REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(k, L"BkColor",     0, REG_DWORD, (const BYTE *)&g_defBk,     sizeof(g_defBk));
+    RegSetValueExW(k, L"TextColor",   0, REG_DWORD, (const BYTE *)&g_defText,   sizeof(g_defText));
+    RegSetValueExW(k, L"FontFace",    0, REG_SZ,    (const BYTE *)g_defFace,
+                   (DWORD)((wcslen(g_defFace) + 1) * sizeof(WCHAR)));
+    RegSetValueExW(k, L"FontHeight",  0, REG_DWORD, (const BYTE *)&g_defHeight, sizeof(g_defHeight));
+    RegSetValueExW(k, L"FontEffects", 0, REG_DWORD, (const BYTE *)&g_defEffects, sizeof(g_defEffects));
+    RegCloseKey(k);
+}
+
+static DWORD prefs_get_dw(HKEY k, const WCHAR *name, DWORD def)
+{
+    DWORD v = def, type = 0, sz = sizeof(v);
+
+    if (RegQueryValueExW(k, name, NULL, &type, (BYTE *)&v, &sz) != ERROR_SUCCESS || type != REG_DWORD)
+        return def;
+    return v;
+}
+
+static void prefs_load(void)
+{
+    HKEY k;
+    DWORD type, sz;
+
+    g_defBk = RGB(255, 255, 255);
+    g_defText = RGB(0, 0, 0);
+    g_defFace[0] = 0;
+    g_defHeight = 0;
+    g_defEffects = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, PREFS_KEY, 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS)
+        return;
+    g_defBk = prefs_get_dw(k, L"BkColor", RGB(255, 255, 255));
+    g_defText = prefs_get_dw(k, L"TextColor", RGB(0, 0, 0));
+    g_defHeight = prefs_get_dw(k, L"FontHeight", 0);
+    g_defEffects = prefs_get_dw(k, L"FontEffects", 0);
+    sz = sizeof(g_defFace);
+    if (RegQueryValueExW(k, L"FontFace", NULL, &type, (BYTE *)g_defFace, &sz) != ERROR_SUCCESS
+            || type != REG_SZ)
+        g_defFace[0] = 0;
+    else
+        g_defFace[LF_FACESIZE - 1] = 0;
+    RegCloseKey(k);
+}
+
+static void prefs_pick_color(COLORREF *val)
+{
+    CHOOSECOLORW cc;
+
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g_hMain;
+    cc.rgbResult = *val;
+    cc.lpCustColors = g_custColors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return;
+    *val = cc.rgbResult;
+    prefs_apply();
+    prefs_save();
+}
+
+static void prefs_bgcolor(void)
+{
+    prefs_pick_color(&g_defBk);
+}
+
+static void prefs_textcolor(void)
+{
+    prefs_pick_color(&g_defText);
+}
+
+static void prefs_font(void)
+{
+    LOGFONTW lf;
+    CHOOSEFONTW chf;
+    HDC hdc;
+    int dpi;
+
+    hdc = GetDC(NULL);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    ReleaseDC(NULL, hdc);
+
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = g_defHeight ? -MulDiv((LONG)g_defHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+    lf.lfWeight = (g_defEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+    lf.lfItalic = (g_defEffects & CFE_ITALIC) ? TRUE : FALSE;
+    lf.lfUnderline = (g_defEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+    lf.lfStrikeOut = (g_defEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+    if (g_defFace[0]) lstrcpynW(lf.lfFaceName, g_defFace, LF_FACESIZE);
+
+    memset(&chf, 0, sizeof(chf));
+    chf.lStructSize = sizeof(chf);
+    chf.hwndOwner = g_hMain;
+    chf.lpLogFont = &lf;
+    chf.Flags = CF_SCREENFONTS | CF_EFFECTS | CF_INITTOLOGFONTSTRUCT | CF_SCALABLEONLY;
+    if (!ChooseFontW(&chf)) return;
+
+    lstrcpynW(g_defFace, lf.lfFaceName, LF_FACESIZE);
+    g_defHeight = (UINT)MulDiv(-lf.lfHeight, 1440, dpi);
+    if (!g_defHeight) g_defHeight = 220;
+    g_defEffects = 0;
+    if (lf.lfWeight >= FW_BOLD) g_defEffects |= CFE_BOLD;
+    if (lf.lfItalic) g_defEffects |= CFE_ITALIC;
+    if (lf.lfUnderline) g_defEffects |= CFE_UNDERLINE;
+    if (lf.lfStrikeOut) g_defEffects |= CFE_STRIKEOUT;
+    prefs_apply();
+    prefs_save();
+}
+
+static void prefs_reset(void)
+{
+    g_defBk = RGB(255, 255, 255);
+    g_defText = RGB(0, 0, 0);
+    g_defFace[0] = 0;
+    g_defHeight = 0;
+    g_defEffects = 0;
+    prefs_apply();
+    prefs_save();
+}
+
+/* ------------------------------------------------------------------ */
 /* Mise en page                                                        */
 
 static void layout(void)
@@ -1193,7 +1365,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
         SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE);
         SendMessageW(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
-        SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+        prefs_apply();
         return 0;
     }
 
@@ -1247,6 +1419,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_FMT_UND:   fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
+        case IDM_PREF_BK:     prefs_bgcolor(); break;
+        case IDM_PREF_TXTCOL: prefs_textcolor(); break;
+        case IDM_PREF_FONT:   prefs_font(); break;
+        case IDM_PREF_RESET:  prefs_reset(); break;
         case IDM_ABOUT:
             MessageBoxW(h,
                 L"MiniNote - notes hierarchiques en RTF.\n\n"
@@ -1348,6 +1524,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     RegisterClassW(&wc);
 
     build_accel();
+    prefs_load();
 
     hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
         WS_OVERLAPPEDWINDOW,
