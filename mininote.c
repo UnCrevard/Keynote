@@ -1992,30 +1992,32 @@ static void fmt_sort_lines(void)
 static BOOL autoindent_apply(void)
 {
     CHARRANGE cr;
-    LRESULT i, p;
-    WCHAR *txt, buf[512];
-    size_t n = 0;
+    WCHAR *line, buf[256];
+    int ln, ls, len, got, limit, i, n = 0;
 
     if (!g_hEdit) return FALSE;
     SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     if (cr.cpMax <= 0 || cr.cpMin != cr.cpMax) return FALSE;
-    txt = xmalloc(((size_t)cr.cpMax + 1) * sizeof(WCHAR));
-    if (!SendMessageW(g_hEdit, EM_GETSELTEXT, 0, (LPARAM)txt)) {
-        free(txt);
-        return FALSE;
+    ln = (int)SendMessageW(g_hEdit, EM_LINEFROMCHAR, (WPARAM)cr.cpMax, 0);
+    ls = (int)SendMessageW(g_hEdit, EM_LINEINDEX, (WPARAM)ln, 0);
+    if (ls < 0 || ls > cr.cpMax) return FALSE;
+    len = (int)SendMessageW(g_hEdit, EM_LINELENGTH, (WPARAM)ls, 0);
+    if (len < 0) len = 0;
+    line = xmalloc(((size_t)len + 2) * sizeof(WCHAR));
+    *(WORD *)line = (WORD)len;
+    got = (int)SendMessageW(g_hEdit, EM_GETLINE, (WPARAM)ln, (LPARAM)line);
+    if (got < 0) got = 0;
+    line[got] = 0;
+    limit = (int)(cr.cpMax - ls);
+    if (limit > got) limit = got;
+    for (i = 0; i < limit; i++) {
+        if (line[i] != L' ' && line[i] != L'\t') break;
     }
-    for (i = cr.cpMax - 1; i >= 0; i--) {
-        if (txt[i] == L'\r') break;
-        if (txt[i] != L' ' && txt[i] != L'\t') {
-            free(txt);
-            return FALSE;
-        }
-    }
-    p = i + 1;
-    for (i = p; i < cr.cpMax && n < 255; i++) buf[n++] = txt[i];
+    for (n = 0; n < i && n < 255; n++) buf[n] = line[n];
     buf[n] = 0;
+    free(line);
+    if (n == 0) return FALSE;
     SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)buf);
-    free(txt);
     return TRUE;
 }
 
@@ -3035,7 +3037,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             SelectObject(dc, of);
             ReleaseDC(g_hMain, dc);
             mi->itemWidth = txt[0] ? (a.cx + b.cx + 40) : 4000;
-            mi->itemHeight = (a.cy > b.cy ? a.cy : b.cy) + 10;
+            mi->itemHeight = (a.cy > b.cy ? a.cy : b.cy) + 5;
         } else {
             mi->itemWidth = 280;
             mi->itemHeight = 9;
