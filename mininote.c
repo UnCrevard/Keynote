@@ -2310,7 +2310,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             if ((HWND)l == g_hFontCombo && HIWORD(w) == CBN_SELCHANGE) {
                 fmt_face_from_combo();
             } else if ((HWND)l == g_hSizeCombo &&
-                       (HIWORD(w) == CBN_SELCHANGE || HIWORD(w) == EN_CHANGE)) {
+                       (HIWORD(w) == CBN_SELCHANGE || HIWORD(w) == CBN_EDITCHANGE)) {
                 fmt_size_from_combo();
             } else if (LOWORD(w) >= IDM_MRU_FIRST && LOWORD(w) < IDM_MRU_FIRST + MRU_MAX) {
                 int idx = LOWORD(w) - IDM_MRU_FIRST;
