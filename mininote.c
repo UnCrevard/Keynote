@@ -53,6 +53,8 @@
 
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
+    IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
+    IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
@@ -178,6 +180,8 @@ static void   tree_prefs_reset(void);
 static void   mru_add(const WCHAR *path);
 static void   menu_item(HMENU m, UINT id, const WCHAR *txt);
 static void   menu_sep(HMENU m);
+static void   menu_popup(HMENU parent, HMENU sub, const WCHAR *txt);
+static void   fmt_sort_lines(void);
 static void   theme_apply(void);
 static void   menu_theme_apply(void);
 static HMENU  build_menubar(void);
@@ -977,6 +981,11 @@ static void menu_sep(HMENU m)
     AppendMenuW(m, MF_OWNERDRAW, 0, NULL);
 }
 
+static void menu_popup(HMENU parent, HMENU sub, const WCHAR *txt)
+{
+    AppendMenuW(parent, MF_POPUP | MF_OWNERDRAW, (UINT_PTR)sub, (LPWSTR)txt);
+}
+
 static HFONT ui_menu_font(void)
 {
     return g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
@@ -992,22 +1001,34 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
     menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Fichier");
+    menu_popup(mb, m, L"&Fichier");
     g_hFileMenu = m;
     mru_update_menu();
+
+    m = CreatePopupMenu();
+    menu_item(m, IDM_EDIT_UNDO,  L"&Annuler\tCtrl+Z");
+    menu_sep(m);
+    menu_item(m, IDM_EDIT_CUT,   L"Cu&t\tCtrl+X");
+    menu_item(m, IDM_EDIT_COPY,  L"&Copier\tCtrl+C");
+    menu_item(m, IDM_EDIT_PASTE, L"Col&ler\tCtrl+V");
+    menu_item(m, IDM_EDIT_DEL,   L"&Supprimer");
+    menu_sep(m);
+    menu_item(m, IDM_EDIT_ALL,   L"Tout &selectionner\tCtrl+A");
+    menu_item(m, IDM_EDIT_SORT,  L"&Trier les lignes...");
+    menu_popup(mb, m, L"&Edition");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");
     menu_item(m, IDM_TAB_REN, L"&Renommer l'onglet...");
     menu_item(m, IDM_TAB_DEL, L"&Supprimer l'onglet");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Onglets");
+    menu_popup(mb, m, L"&Onglets");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_NOTE_NEW, L"Nouvelle &note\tCtrl+N");
     menu_item(m, IDM_NOTE_SUB, L"Nouvelle &sous-note\tCtrl+Maj+N");
     menu_item(m, IDM_NOTE_REN, L"&Renommer\tF2");
     menu_item(m, IDM_NOTE_DEL, L"&Supprimer\tSuppr");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Notes");
+    menu_popup(mb, m, L"&Notes");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_FMT_BOLD,  L"&Gras\tCtrl+B");
@@ -1016,11 +1037,11 @@ static HMENU build_menubar(void)
     menu_sep(m);
     menu_item(m, IDM_FMT_COLOR, L"&Couleur...");
     menu_item(m, IDM_FMT_FONT,  L"&Police...");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Fo&rmat");
+    menu_popup(mb, m, L"Fo&rmat");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_VIEW_WRAP, L"Retour a la ligne automatique\tCtrl+W");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Afficha&ge");
+    menu_popup(mb, m, L"Afficha&ge");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_PREF_UIFONT, L"Police de l'interface...");
@@ -1031,19 +1052,19 @@ static HMENU build_menubar(void)
     menu_item(n, IDM_PREF_FONT,   L"&Police par defaut...");
     menu_sep(n);
     menu_item(n, IDM_PREF_RESET,  L"&Reinitialiser");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)n, L"&Notes");
+    menu_popup(m, n, L"&Notes");
     n = CreatePopupMenu();
     menu_item(n, IDM_PREF_TREE_BK,     L"Couleur de &fond...");
     menu_item(n, IDM_PREF_TREE_TXTCOL, L"Couleur du &texte...");
     menu_item(n, IDM_PREF_TREE_FONT,   L"&Police...");
     menu_sep(n);
     menu_item(n, IDM_PREF_TREE_RESET,  L"&Reinitialiser");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)n, L"&Arbre");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Param&etres");
+    menu_popup(m, n, L"&Arbre");
+    menu_popup(mb, m, L"Param&etres");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_ABOUT, L"&A propos de MiniNote...");
-    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&?");
+    menu_popup(mb, m, L"&?");
 
     return mb;
 }
@@ -1469,6 +1490,62 @@ static void fmt_size_from_combo(void)
     g_dirty = TRUE;
     update_title();
     toolbar_sync();
+}
+
+/* Tri les lignes de la selection (ordre alphabetique, insensible a la casse) */
+
+static void fmt_sort_lines(void)
+{
+    CHARRANGE cr;
+    LRESULT n;
+    WCHAR *txt, *out, *p;
+    const WCHAR **lines;
+    int cnt = 0, i, j;
+    size_t total;
+
+    if (!g_hEdit) return;
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    if (cr.cpMax <= cr.cpMin) return;
+    n = cr.cpMax - cr.cpMin;
+    txt = xmalloc(((size_t)n + 1) * sizeof(WCHAR));
+    if (!SendMessageW(g_hEdit, EM_GETSELTEXT, 0, (LPARAM)txt)) {
+        free(txt);
+        return;
+    }
+    lines = xmalloc(((size_t)n + 2) * sizeof(WCHAR *));
+    p = txt;
+    while (*p) {
+        lines[cnt++] = p;
+        p = wcschr(p, L'\r');
+        if (!p) break;
+        *p = 0;
+        p++;
+        if (*p == L'\n') p++;
+    }
+    for (i = 1; i < cnt; i++) {
+        const WCHAR *k = lines[i];
+        j = i - 1;
+        while (j >= 0 && lstrcmpiW(lines[j], k) > 0) {
+            lines[j + 1] = lines[j];
+            j--;
+        }
+        lines[j + 1] = k;
+    }
+    total = 1;
+    for (i = 0; i < cnt; i++) total += wcslen(lines[i]) + 1;
+    out = xmalloc(total * sizeof(WCHAR));
+    out[0] = 0;
+    for (i = 0; i < cnt; i++) {
+        if (i) lstrcatW(out, L"\r");
+        lstrcatW(out, lines[i]);
+    }
+    SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)out);
+    g_dirty = TRUE;
+    update_title();
+    free(txt);
+    free(lines);
+    free(out);
 }
 
 static COLORREF toolbar_ink_color(void)
@@ -2352,6 +2429,21 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         EnableMenuItem(m, IDM_FMT_COLOR, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
         CheckMenuItem(m, IDM_VIEW_WRAP, g_wordWrap ? MF_CHECKED : MF_UNCHECKED);
+        if (g_hEdit) {
+            CHARRANGE cr;
+            BOOL hasSel;
+            SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+            hasSel = cr.cpMax > cr.cpMin;
+            EnableMenuItem(m, IDM_EDIT_UNDO,
+                SendMessageW(g_hEdit, EM_CANUNDO, 0, 0) ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_CUT,  hasSel ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_COPY, hasSel ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_DEL,  hasSel ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_PASTE,
+                SendMessageW(g_hEdit, EM_CANPASTE, 0, 0) ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_ALL, g_curNote ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_SORT, hasSel ? MF_ENABLED : MF_GRAYED);
+        }
         break;
     }
 
@@ -2372,6 +2464,19 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_FMT_BOLD:  fmt_toggle(CFM_BOLD, CFE_BOLD); break;
         case IDM_FMT_ITAL:  fmt_toggle(CFM_ITALIC, CFE_ITALIC); break;
         case IDM_FMT_UND:   fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
+        case IDM_EDIT_UNDO: SendMessageW(g_hEdit, WM_UNDO, 0, 0); break;
+        case IDM_EDIT_CUT:  SendMessageW(g_hEdit, WM_CUT, 0, 0); break;
+        case IDM_EDIT_COPY: SendMessageW(g_hEdit, WM_COPY, 0, 0); break;
+        case IDM_EDIT_PASTE: SendMessageW(g_hEdit, WM_PASTE, 0, 0); break;
+        case IDM_EDIT_DEL:  SendMessageW(g_hEdit, WM_CLEAR, 0, 0); break;
+        case IDM_EDIT_ALL: {
+            CHARRANGE cr;
+            cr.cpMin = 0;
+            cr.cpMax = -1;
+            SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+            break;
+        }
+        case IDM_EDIT_SORT: fmt_sort_lines(); break;
         case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; wrap_apply(); break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
@@ -2521,6 +2626,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                     ra.right -= 10;
                     DrawTextW(d->hDC, tb + 1, -1, &ra, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                 }
+            }
+            if (!bar && (UINT_PTR)d->itemID > 0x10000) {
+                RECT rv = d->rcItem;
+                rv.right -= 12;
+                SetTextColor(d->hDC, g_dark ? RGB(150, 150, 150) : RGB(90, 90, 90));
+                DrawTextW(d->hDC, L"\x25B8", 1, &rv, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             }
             SelectObject(d->hDC, of);
             return TRUE;
