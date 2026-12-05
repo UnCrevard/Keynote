@@ -1080,7 +1080,7 @@ static HMENU build_menubar(void)
     m = CreatePopupMenu();
     menu_item(m, IDM_NOTE_NEW, L"Nouvelle &note\tCtrl+N");
     menu_item(m, IDM_NOTE_SUB, L"Nouvelle &sous-note\tCtrl+Maj+N");
-    menu_item(m, IDM_NOTE_REN, L"&Renommer\tF2");
+    menu_item(m, IDM_NOTE_REN, L"&Renommer\tEspace");
     menu_item(m, IDM_NOTE_DEL, L"&Supprimer\tSuppr");
     menu_sep(m);
     menu_item(m, IDM_NOTE_UP,    L"&Monter\tAlt+Haut");
@@ -1148,7 +1148,6 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'C',       IDM_EDIT_COPY },
         { FVIRTKEY | FCONTROL,        'V',       IDM_EDIT_PASTE },
         { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
-        { FVIRTKEY,                   VK_F2,     IDM_NOTE_REN },
         { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
         { FVIRTKEY | FALT,            VK_UP,     IDM_NOTE_UP },
         { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
@@ -2625,7 +2624,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_NOTE_NEW: note_add(FALSE); break;
         case IDM_NOTE_SUB: note_add(TRUE); break;
         case IDM_NOTE_REN: note_rename(); break;
-        case IDM_NOTE_DEL: note_delete(); break;
+        case IDM_NOTE_DEL:
+            if (HIWORD(w) == 1 && GetFocus() != g_hTree) break;
+            note_delete();
+            break;
         case IDM_NOTE_UP: note_move(0); break;
         case IDM_NOTE_DOWN: note_move(1); break;
         case IDM_NOTE_LEFT: note_move(2); break;
@@ -2896,6 +2898,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                     SetWindowLongPtrW(h, DWLP_MSGRESULT, FALSE);
                 }
                 return TRUE;
+            } else if (nm->code == TVN_KEYDOWN) {
+                NMTVKEYDOWN *kd = (NMTVKEYDOWN *)l;
+                if (kd->wVKey == VK_SPACE) {
+                    note_rename();
+                    return 1;
+                }
             } else if (nm->code == NM_RCLICK) {
                 tree_context_menu();
                 return 0;
