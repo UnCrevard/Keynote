@@ -225,6 +225,7 @@ static void   menu_sep(HMENU m);
 static void   menu_popup(HMENU m, const WCHAR *txt);
 static void   fmt_sort_lines(void);
 static void   theme_apply(void);
+static HFONT  ui_menu_font(void);
 static void   build_menus(void);
 static void   build_accel(void);
 
