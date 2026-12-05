@@ -3,7 +3,7 @@
  * Inspire de KeyNote : onglets, chaque onglet contient un arbre de notes,
  * chaque note est du RTF (couleurs, gras, italique, souligne, polices...).
  *
- * Format de fichier : .knt (binaire, cf. doc_save_to / doc_load_from).
+ * Format de fichier : .notes (binaire, cf. doc_save_to / doc_load_from).
  *
  * Compilation MinGW :
  *   x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
@@ -39,7 +39,7 @@
 #define TAB_H       30
 #define SPLIT_W     5
 #define ID_EDIT     100
-#define FILE_FILTER L"Carnet de notes (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
+#define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
@@ -47,7 +47,8 @@ enum {
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
     IDM_ABOUT,
-    IDM_PREF_BK, IDM_PREF_TXTCOL, IDM_PREF_FONT, IDM_PREF_RESET
+    IDM_PREF_BK, IDM_PREF_TXTCOL, IDM_PREF_FONT, IDM_PREF_RESET,
+    IDM_PREF_TREE_BK, IDM_PREF_TREE_TXTCOL, IDM_PREF_TREE_FONT, IDM_PREF_TREE_RESET
 };
 
 /* ------------------------------------------------------------------ */
@@ -92,6 +93,11 @@ static COLORREF g_defText = RGB(0, 0, 0);
 static WCHAR  g_defFace[LF_FACESIZE];
 static UINT   g_defHeight;          /* en twips, 0 = valeur par defaut */
 static DWORD  g_defEffects;
+static COLORREF g_treeBk, g_treeText;
+static WCHAR  g_treeFace[LF_FACESIZE];
+static UINT   g_treeHeight;         /* en twips, 0 = valeur par defaut */
+static DWORD  g_treeEffects;
+static HFONT  g_hTreeFont;
 
 /* ------------------------------------------------------------------ */
 /* Prototypes                                                          */
@@ -122,6 +128,9 @@ static void   prefs_font(void);
 static void   prefs_reset(void);
 static void   prefs_load(void);
 static void   prefs_save(void);
+static void   tree_prefs_apply(void);
+static void   tree_prefs_font(void);
+static void   tree_prefs_reset(void);
 static HMENU  build_menubar(void);
 static void   build_accel(void);
 
@@ -175,7 +184,7 @@ static char *wide_to_utf8(const WCHAR *s, UINT *outLen)
 static void update_title(void)
 {
     WCHAR t[MAX_PATH + 64];
-    const WCHAR *fn = g_file[0] ? g_file : L"Sans titre.knt";
+    const WCHAR *fn = g_file[0] ? g_file : L"Sans titre.notes";
     swprintf(t, MAX_PATH + 64, L"%s%s - %s", g_dirty ? L"*" : L"", APP_NAME, fn);
     SetWindowTextW(g_hMain, t);
 }
@@ -740,7 +749,7 @@ static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label,
 static HMENU build_menubar(void)
 {
     HMENU mb = CreateMenu();
-    HMENU m;
+    HMENU m, n;
 
     m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, IDM_NEWDOC,  L"&Nouveau");
@@ -774,11 +783,20 @@ static HMENU build_menubar(void)
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Fo&rmat");
 
     m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
-    AppendMenuW(m, MF_STRING, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
-    AppendMenuW(m, MF_STRING, IDM_PREF_FONT,   L"&Police par defaut...");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, IDM_PREF_RESET,  L"&Reinitialiser");
+    n = CreatePopupMenu();
+    AppendMenuW(n, MF_STRING, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
+    AppendMenuW(n, MF_STRING, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
+    AppendMenuW(n, MF_STRING, IDM_PREF_FONT,   L"&Police par defaut...");
+    AppendMenuW(n, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(n, MF_STRING, IDM_PREF_RESET,  L"&Reinitialiser");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)n, L"&Notes");
+    n = CreatePopupMenu();
+    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_BK,     L"Couleur de &fond...");
+    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_TXTCOL, L"Couleur du &texte...");
+    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_FONT,   L"&Police...");
+    AppendMenuW(n, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(n, MF_STRING, IDM_PREF_TREE_RESET,  L"&Reinitialiser");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)n, L"&Arbre");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Param&etres");
 
     m = CreatePopupMenu();
@@ -832,7 +850,7 @@ static BOOL cmd_save_as(void)
     ofn.lpstrFilter = FILE_FILTER;
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrDefExt = L"knt";
+    ofn.lpstrDefExt = L"notes";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
     if (!GetSaveFileNameW(&ofn)) return FALSE;
     return doc_save_to(buf);
@@ -1151,6 +1169,12 @@ static void prefs_save(void)
                    (DWORD)((wcslen(g_defFace) + 1) * sizeof(WCHAR)));
     RegSetValueExW(k, L"FontHeight",  0, REG_DWORD, (const BYTE *)&g_defHeight, sizeof(g_defHeight));
     RegSetValueExW(k, L"FontEffects", 0, REG_DWORD, (const BYTE *)&g_defEffects, sizeof(g_defEffects));
+    RegSetValueExW(k, L"TreeBkColor",   0, REG_DWORD, (const BYTE *)&g_treeBk,     sizeof(g_treeBk));
+    RegSetValueExW(k, L"TreeTextColor", 0, REG_DWORD, (const BYTE *)&g_treeText,   sizeof(g_treeText));
+    RegSetValueExW(k, L"TreeFontFace",  0, REG_SZ,    (const BYTE *)g_treeFace,
+                   (DWORD)((wcslen(g_treeFace) + 1) * sizeof(WCHAR)));
+    RegSetValueExW(k, L"TreeFontHeight",  0, REG_DWORD, (const BYTE *)&g_treeHeight,  sizeof(g_treeHeight));
+    RegSetValueExW(k, L"TreeFontEffects", 0, REG_DWORD, (const BYTE *)&g_treeEffects, sizeof(g_treeEffects));
     RegCloseKey(k);
 }
 
@@ -1163,32 +1187,47 @@ static DWORD prefs_get_dw(HKEY k, const WCHAR *name, DWORD def)
     return v;
 }
 
+static void prefs_get_str(HKEY k, const WCHAR *name, WCHAR *out)
+{
+    DWORD type = 0, sz = LF_FACESIZE * sizeof(WCHAR);
+
+    out[0] = 0;
+    if (RegQueryValueExW(k, name, NULL, &type, (BYTE *)out, &sz) != ERROR_SUCCESS || type != REG_SZ)
+        out[0] = 0;
+    else
+        out[LF_FACESIZE - 1] = 0;
+}
+
 static void prefs_load(void)
 {
     HKEY k;
-    DWORD type, sz;
 
     g_defBk = RGB(255, 255, 255);
     g_defText = RGB(0, 0, 0);
     g_defFace[0] = 0;
     g_defHeight = 0;
     g_defEffects = 0;
+    g_treeBk = GetSysColor(COLOR_WINDOW);
+    g_treeText = GetSysColor(COLOR_WINDOWTEXT);
+    g_treeFace[0] = 0;
+    g_treeHeight = 0;
+    g_treeEffects = 0;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, PREFS_KEY, 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS)
         return;
     g_defBk = prefs_get_dw(k, L"BkColor", RGB(255, 255, 255));
     g_defText = prefs_get_dw(k, L"TextColor", RGB(0, 0, 0));
     g_defHeight = prefs_get_dw(k, L"FontHeight", 0);
     g_defEffects = prefs_get_dw(k, L"FontEffects", 0);
-    sz = sizeof(g_defFace);
-    if (RegQueryValueExW(k, L"FontFace", NULL, &type, (BYTE *)g_defFace, &sz) != ERROR_SUCCESS
-            || type != REG_SZ)
-        g_defFace[0] = 0;
-    else
-        g_defFace[LF_FACESIZE - 1] = 0;
+    prefs_get_str(k, L"FontFace", g_defFace);
+    g_treeBk = prefs_get_dw(k, L"TreeBkColor", GetSysColor(COLOR_WINDOW));
+    g_treeText = prefs_get_dw(k, L"TreeTextColor", GetSysColor(COLOR_WINDOWTEXT));
+    g_treeHeight = prefs_get_dw(k, L"TreeFontHeight", 0);
+    g_treeEffects = prefs_get_dw(k, L"TreeFontEffects", 0);
+    prefs_get_str(k, L"TreeFontFace", g_treeFace);
     RegCloseKey(k);
 }
 
-static void prefs_pick_color(COLORREF *val)
+static BOOL prefs_pick_color(COLORREF *val)
 {
     CHOOSECOLORW cc;
 
@@ -1198,20 +1237,19 @@ static void prefs_pick_color(COLORREF *val)
     cc.rgbResult = *val;
     cc.lpCustColors = g_custColors;
     cc.Flags = CC_FULLOPEN | CC_RGBINIT;
-    if (!ChooseColorW(&cc)) return;
+    if (!ChooseColorW(&cc)) return FALSE;
     *val = cc.rgbResult;
-    prefs_apply();
-    prefs_save();
+    return TRUE;
 }
 
 static void prefs_bgcolor(void)
 {
-    prefs_pick_color(&g_defBk);
+    if (prefs_pick_color(&g_defBk)) { prefs_apply(); prefs_save(); }
 }
 
 static void prefs_textcolor(void)
 {
-    prefs_pick_color(&g_defText);
+    if (prefs_pick_color(&g_defText)) { prefs_apply(); prefs_save(); }
 }
 
 static void prefs_font(void)
@@ -1260,6 +1298,87 @@ static void prefs_reset(void)
     g_defHeight = 0;
     g_defEffects = 0;
     prefs_apply();
+    prefs_save();
+}
+
+/* Style de l'arbre (TreeView)                                        */
+
+static void tree_prefs_apply(void)
+{
+    LOGFONTW lf;
+    HFONT hf;
+    HDC hdc;
+    int dpi;
+
+    if (g_hTreeFont) { DeleteObject(g_hTreeFont); g_hTreeFont = NULL; }
+    TreeView_SetBkColor(g_hTree, g_treeBk);
+    TreeView_SetTextColor(g_hTree, g_treeText);
+    if (g_treeFace[0]) {
+        hdc = GetDC(NULL);
+        dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+        ReleaseDC(NULL, hdc);
+        memset(&lf, 0, sizeof(lf));
+        lf.lfHeight = g_treeHeight ? -MulDiv((LONG)g_treeHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+        lf.lfWeight = (g_treeEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+        lf.lfItalic = (g_treeEffects & CFE_ITALIC) ? TRUE : FALSE;
+        lf.lfUnderline = (g_treeEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+        lf.lfStrikeOut = (g_treeEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW(lf.lfFaceName, g_treeFace, LF_FACESIZE);
+        g_hTreeFont = CreateFontIndirectW(&lf);
+    }
+    hf = g_hTreeFont ? g_hTreeFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
+    InvalidateRect(g_hTree, NULL, TRUE);
+}
+
+static void tree_prefs_font(void)
+{
+    LOGFONTW lf;
+    CHOOSEFONTW chf;
+    HDC hdc;
+    int dpi;
+
+    hdc = GetDC(NULL);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    ReleaseDC(NULL, hdc);
+
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = g_treeHeight ? -MulDiv((LONG)g_treeHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+    lf.lfWeight = (g_treeEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+    lf.lfItalic = (g_treeEffects & CFE_ITALIC) ? TRUE : FALSE;
+    lf.lfUnderline = (g_treeEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+    lf.lfStrikeOut = (g_treeEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    if (g_treeFace[0]) lstrcpynW(lf.lfFaceName, g_treeFace, LF_FACESIZE);
+
+    memset(&chf, 0, sizeof(chf));
+    chf.lStructSize = sizeof(chf);
+    chf.hwndOwner = g_hMain;
+    chf.lpLogFont = &lf;
+    chf.Flags = CF_SCREENFONTS | CF_EFFECTS | CF_INITTOLOGFONTSTRUCT | CF_SCALABLEONLY;
+    if (!ChooseFontW(&chf)) return;
+
+    lstrcpynW(g_treeFace, lf.lfFaceName, LF_FACESIZE);
+    g_treeHeight = (UINT)MulDiv(-lf.lfHeight, 1440, dpi);
+    if (!g_treeHeight) g_treeHeight = 220;
+    g_treeEffects = 0;
+    if (lf.lfWeight >= FW_BOLD) g_treeEffects |= CFE_BOLD;
+    if (lf.lfItalic) g_treeEffects |= CFE_ITALIC;
+    if (lf.lfUnderline) g_treeEffects |= CFE_UNDERLINE;
+    if (lf.lfStrikeOut) g_treeEffects |= CFE_STRIKEOUT;
+    tree_prefs_apply();
+    prefs_save();
+}
+
+static void tree_prefs_reset(void)
+{
+    g_treeBk = GetSysColor(COLOR_WINDOW);
+    g_treeText = GetSysColor(COLOR_WINDOWTEXT);
+    g_treeFace[0] = 0;
+    g_treeHeight = 0;
+    g_treeEffects = 0;
+    tree_prefs_apply();
     prefs_save();
 }
 
@@ -1366,6 +1485,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE);
         SendMessageW(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
         prefs_apply();
+        tree_prefs_apply();
         return 0;
     }
 
@@ -1423,6 +1543,14 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_PREF_TXTCOL: prefs_textcolor(); break;
         case IDM_PREF_FONT:   prefs_font(); break;
         case IDM_PREF_RESET:  prefs_reset(); break;
+        case IDM_PREF_TREE_BK:
+            if (prefs_pick_color(&g_treeBk)) { tree_prefs_apply(); prefs_save(); }
+            break;
+        case IDM_PREF_TREE_TXTCOL:
+            if (prefs_pick_color(&g_treeText)) { tree_prefs_apply(); prefs_save(); }
+            break;
+        case IDM_PREF_TREE_FONT: tree_prefs_font(); break;
+        case IDM_PREF_TREE_RESET: tree_prefs_reset(); break;
         case IDM_ABOUT:
             MessageBoxW(h,
                 L"MiniNote - notes hierarchiques en RTF.\n\n"

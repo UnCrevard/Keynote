@@ -8,9 +8,10 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
   (notes et sous-notes, renommage en place avec F2, menu contextuel clic droit).
 - **Editeur RTF** (RichEdit) : gras, italique, souligne, couleurs, polices...
 - **Parametres** : couleur de fond, couleur du texte et police par defaut
-  appliquees aux nouvelles notes (persistees dans le registre).
-- **Fichier .knt** : tout le carnet (onglets + arbres + contenu RTF de chaque note)
-  dans un seul fichier binaire.
+  appliquees aux nouvelles notes ; meme chose pour l'arbre de notes
+  (persistees dans le registre).
+- **Fichier .notes** : tout le carnet (onglets + arbres + contenu RTF de chaque note)
+  dans un seul fichier binaire (les anciens fichiers .knt restent ouvrables).
 
 ## Compilation
 
@@ -42,7 +43,7 @@ Lancer `build-msvc.bat` depuis un *Developer Command Prompt*.
 | Supprimer une note    | Suppr         |
 | Renommer un onglet    | double-clic sur l'onglet |
 
-## Format .knt
+## Format .notes
 
 Binaire petit-boutiste :
 
@@ -64,4 +65,4 @@ par onglet :
 
 - Pas de glisser-deposer dans l'arbre (a venir).
 - Pas de recherche globale.
-- Une seule fenetre / un seul document .knt a la fois.
+- Une seule fenetre / un seul document .notes a la fois.
