@@ -37,6 +37,8 @@
 #define MAIN_CLASS  L"MiniNoteMainWnd"
 #define SPLIT_CLASS L"MiniNoteSplitter"
 #define PROMPT_CLASS L"MiniNotePrompt"
+#define MENUCLASS    L"MiniNoteMenubar"
+#define MENUBAR_MAX  12
 #define KNT_MAGIC   "KNT1"
 #define SET_MAGIC   "SET1"
 #define MRU_MAX     8
@@ -48,8 +50,10 @@
 #define NO_PARENT   0xFFFFFFFFu
 
 typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
+#define MENU_H      22
 #define TAB_H       24
 #define TOOL_H      22
+#define TOP_H       (MENU_H + TOOL_H)
 #define SPLIT_W     5
 #define ID_EDIT     100
 #define PREFS_CLASS L"MiniNotePrefs"
@@ -124,6 +128,10 @@ typedef struct { BYTE *p; size_t len, cap; } OUTBUF;
 
 static HINSTANCE g_hInst;
 static HWND   g_hMain, g_hTab, g_hTree, g_hEdit, g_hSplit, g_hPrompt, g_hPrefs, g_hFind;
+static HWND   g_hMenuBar;
+static HMENU  g_menuPop[MENUBAR_MAX];
+static WCHAR  g_menuTxt[MENUBAR_MAX][64];
+static int    g_nMenuPop, g_menuHot = -1, g_menuOpen = -1, g_menuTrack;
 static HACCEL g_hAccel;
 static BOOK **g_books;
 static int    g_nBooks, g_curBook = -1;
@@ -214,11 +222,10 @@ static void   tree_prefs_reset(void);
 static void   mru_add(const WCHAR *path);
 static void   menu_item(HMENU m, UINT id, const WCHAR *txt);
 static void   menu_sep(HMENU m);
-static void   menu_popup(HMENU parent, HMENU sub, const WCHAR *txt);
+static void   menu_popup(HMENU m, const WCHAR *txt);
 static void   fmt_sort_lines(void);
 static void   theme_apply(void);
-static void   menu_theme_apply(HWND h);
-static HMENU  build_menubar(void);
+static void   build_menus(void);
 static void   build_accel(void);
 
 /* ------------------------------------------------------------------ */
@@ -1652,9 +1659,136 @@ static void menu_sep(HMENU m)
     AppendMenuW(m, MF_OWNERDRAW, 0, NULL);
 }
 
-static void menu_popup(HMENU parent, HMENU sub, const WCHAR *txt)
+/* Enregistre un titre + son popup pour la barre de menus personnalisee */
+
+static void menu_popup(HMENU m, const WCHAR *txt)
 {
-    AppendMenuW(parent, MF_POPUP | MF_OWNERDRAW, (UINT_PTR)sub, (LPWSTR)txt);
+    if (g_nMenuPop >= MENUBAR_MAX) return;
+    g_menuPop[g_nMenuPop] = m;
+    lstrcpynW(g_menuTxt[g_nMenuPop], txt, 64);
+    g_nMenuPop++;
+}
+
+/* ------------------------------------------------------------------ */
+/* Barre de menus personnalisee (hauteur maitrisee, theme sombre)      */
+
+static int menubar_title_width(int i)
+{
+    SIZE a = {0, 0};
+    HDC dc = GetDC(g_hMenuBar);
+    HFONT of;
+
+    if (!dc) return 60;
+    of = (HFONT)SelectObject(dc, ui_menu_font());
+    GetTextExtentPoint32W(dc, g_menuTxt[i], lstrlenW(g_menuTxt[i]), &a);
+    SelectObject(dc, of);
+    ReleaseDC(g_hMenuBar, dc);
+    return a.cx + 18;
+}
+
+static int menubar_hit(int x)
+{
+    int i, cx = 4;
+
+    if (x < 0) return -1;
+    for (i = 0; i < g_nMenuPop; i++) {
+        cx += menubar_title_width(i);
+        if (x < cx) return i;
+    }
+    return -1;
+}
+
+static int menubar_title_left(int i)
+{
+    int x = 4, j;
+
+    for (j = 0; j < i; j++) x += menubar_title_width(j);
+    return x;
+}
+
+static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc, rt;
+        int i, x = 4;
+
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, g_hbrMenu);
+        SetBkMode(dc, TRANSPARENT);
+        for (i = 0; i < g_nMenuPop; i++) {
+            int wd = menubar_title_width(i);
+            rt.left = x; rt.top = 0;
+            rt.right = x + wd; rt.bottom = rc.bottom;
+            if (i == g_menuHot || i == g_menuOpen) {
+                HBRUSH br = CreateSolidBrush(g_dark ? RGB(63, 63, 63)
+                                                    : RGB(205, 232, 255));
+                FillRect(dc, &rt, br);
+                DeleteObject(br);
+            }
+            SetTextColor(dc, g_dark ? RGB(240, 240, 240)
+                                    : GetSysColor(COLOR_MENUTEXT));
+            DrawTextW(dc, g_menuTxt[i], -1, &rt,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            x += wd;
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+
+    case WM_MOUSEMOVE: {
+        int i = menubar_hit((short)LOWORD(l));
+
+        if (i != g_menuHot) {
+            g_menuHot = i;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        if (!g_menuTrack) {
+            TRACKMOUSEEVENT tme;
+            memset(&tme, 0, sizeof(tme));
+            tme.cbSize = sizeof(tme);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = h;
+            g_menuTrack = TrackMouseEvent(&tme);
+        }
+        return 0;
+    }
+
+    case WM_MOUSELEAVE:
+        g_menuTrack = FALSE;
+        if (g_menuHot != -1) {
+            g_menuHot = -1;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        return 0;
+
+    case WM_LBUTTONDOWN: {
+        int i = menubar_hit((short)LOWORD(l));
+        POINT pt;
+        int cmd;
+
+        if (i < 0) return 0;
+        g_menuOpen = i;
+        InvalidateRect(h, NULL, FALSE);
+        pt.x = menubar_title_left(i);
+        pt.y = MENU_H;
+        ClientToScreen(h, &pt);
+        SetForegroundWindow(g_hMain);
+        cmd = TrackPopupMenu(g_menuPop[i],
+            TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt.x, pt.y, 0, g_hMain, NULL);
+        g_menuOpen = -1;
+        InvalidateRect(h, NULL, FALSE);
+        if (cmd) PostMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+        return 0;
+    }
+
+    case WM_ERASEBKGND:
+        return 1;
+    }
+    return DefWindowProcW(h, msg, w, l);
 }
 
 static HFONT ui_menu_font(void)
@@ -1662,9 +1796,8 @@ static HFONT ui_menu_font(void)
     return g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 }
 
-static HMENU build_menubar(void)
+static void build_menus(void)
 {
-    HMENU mb = CreateMenu();
     HMENU m;
 
     m = CreatePopupMenu();
@@ -1672,7 +1805,7 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
     menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
-    menu_popup(mb, m, L"&Fichier");
+    menu_popup(m, L"&Fichier");
     g_hFileMenu = m;
     mru_update_menu();
 
@@ -1688,7 +1821,7 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_EDIT_ALL,   L"Tout &selectionner\tCtrl+A");
     menu_item(m, IDM_EDIT_DUP,   L"&Dupliquer la ligne\tCtrl+D");
     menu_item(m, IDM_EDIT_SORT,  L"&Trier les lignes...");
-    menu_popup(mb, m, L"&Edition");
+    menu_popup(m, L"&Edition");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_TAB_NEXT, L"Onglet suivant\tCtrl+Tab");
@@ -1697,7 +1830,7 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");
     menu_item(m, IDM_TAB_REN, L"&Renommer l'onglet...");
     menu_item(m, IDM_TAB_DEL, L"&Supprimer l'onglet");
-    menu_popup(mb, m, L"&Onglets");
+    menu_popup(m, L"&Onglets");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_NOTE_NEW, L"Nouvelle &note\tCtrl+N");
@@ -1709,7 +1842,7 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_NOTE_DOWN,  L"&Descendre\tAlt+Bas");
     menu_item(m, IDM_NOTE_LEFT,  L"&Diminuer le niveau\tAlt+Gauche");
     menu_item(m, IDM_NOTE_RIGHT, L"Au&menter le niveau\tAlt+Droite");
-    menu_popup(mb, m, L"&Notes");
+    menu_popup(m, L"&Notes");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_FMT_BOLD,  L"&Gras\tCtrl+B");
@@ -1718,22 +1851,19 @@ static HMENU build_menubar(void)
     menu_sep(m);
     menu_item(m, IDM_FMT_COLOR, L"&Couleur...");
     menu_item(m, IDM_FMT_FONT,  L"&Police...");
-    menu_popup(mb, m, L"Fo&rmat");
+    menu_popup(m, L"Fo&rmat");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_VIEW_WRAP, L"Retour a la ligne automatique\tCtrl+W");
-    menu_popup(mb, m, L"Afficha&ge");
+    menu_popup(m, L"Afficha&ge");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_PREF_DIALOG, L"&Parametres...");
-    menu_popup(mb, m, L"Param&etres");
+    menu_popup(m, L"Param&etres");
 
     m = CreatePopupMenu();
     menu_item(m, IDM_ABOUT, L"&A propos de MiniNote...");
-    menu_popup(mb, m, L"&?");
-    AppendMenuW(mb, MF_OWNERDRAW | MF_GRAYED, 0, (LPWSTR)L"");
-
-    return mb;
+    menu_popup(m, L"&?");
 }
 
 static void build_accel(void)
@@ -2052,40 +2182,40 @@ static void toolbar_create(HWND parent)
 
     g_hFontCombo = CreateWindowExW(0, L"COMBOBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_SORT,
-        4, 0, 210, 240, parent, (HMENU)(INT_PTR)IDT_FONT, g_hInst, NULL);
+        4, MENU_H, 210, 240, parent, (HMENU)(INT_PTR)IDT_FONT, g_hInst, NULL);
     g_hSizeCombo = CreateWindowExW(0, L"COMBOBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWN,
-        220, 0, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
+        220, MENU_H, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
 
     g_hBoldBtn = CreateWindowExW(0, L"BUTTON", L"B",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        284, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
+        284, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
     g_hItalBtn = CreateWindowExW(0, L"BUTTON", L"I",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        312, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
+        312, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
     g_hUndBtn = CreateWindowExW(0, L"BUTTON", L"U",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        340, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
+        340, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
     g_hStrikeBtn = CreateWindowExW(0, L"BUTTON", L"S",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        368, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
+        368, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
 
     g_hAlignL = CreateWindowExW(0, L"BUTTON", L"\x2190",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        404, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
+        404, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
     g_hAlignC = CreateWindowExW(0, L"BUTTON", L"\x2261",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        432, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
+        432, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
     g_hAlignR = CreateWindowExW(0, L"BUTTON", L"\x2192",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        460, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
+        460, MENU_H, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
 
     g_hInkBtn = CreateWindowExW(0, L"BUTTON", L"A",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        496, 0, 46, 22, parent, (HMENU)(INT_PTR)IDT_INK, g_hInst, NULL);
+        496, MENU_H, 46, 22, parent, (HMENU)(INT_PTR)IDT_INK, g_hInst, NULL);
     g_hBkgBtn = CreateWindowExW(0, L"BUTTON", L"F",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        546, 0, 46, 22, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
+        546, MENU_H, 46, 22, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
 
     hdc = GetDC(NULL);
     memset(&lf, 0, sizeof(lf));
@@ -2310,7 +2440,7 @@ static void fmt_sort_lines(void)
 static BOOL autoindent_apply(void)
 {
     CHARRANGE cr;
-    WCHAR *line, buf[256];
+    WCHAR *line, buf[260];
     int ln, ls, len, got, limit, i, n = 0;
 
     if (!g_hEdit) return FALSE;
@@ -2332,9 +2462,11 @@ static BOOL autoindent_apply(void)
         if (line[i] != L' ' && line[i] != L'\t') break;
     }
     for (n = 0; n < i && n < 255; n++) buf[n] = line[n];
-    buf[n] = 0;
     free(line);
     if (n == 0) return FALSE;
+    memmove(buf + 1, buf, (size_t)n * sizeof(WCHAR));
+    buf[0] = L'\r';
+    buf[n + 1] = 0;
     SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)buf);
     return TRUE;
 }
@@ -2591,25 +2723,7 @@ static void theme_apply(void)
     tree_prefs_apply();
     if (g_hMain) InvalidateRect(g_hMain, NULL, TRUE);
     if (g_hTab) InvalidateRect(g_hTab, NULL, TRUE);
-    menu_theme_apply(g_hMain);
-}
-
-/* Fond des barres/menus : suit le theme via SetMenuInfo */
-
-static void menu_theme_apply(HWND h)
-{
-    MENUINFO mi;
-    HMENU mb;
-
-    if (!h || !g_hbrMenu) return;
-    mb = GetMenu(h);
-    if (!mb) return;
-    memset(&mi, 0, sizeof(mi));
-    mi.cbSize = sizeof(mi);
-    mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
-    mi.hbrBack = g_hbrMenu;
-    SetMenuInfo(mb, &mi);
-    DrawMenuBar(h);
+    if (g_hMenuBar) InvalidateRect(g_hMenuBar, NULL, TRUE);
 }
 
 /* Onglets : dessin plat moderne + fond suit le theme */
@@ -3016,8 +3130,8 @@ static void layout(void)
     int y, h, tw, ew;
     if (!g_hMain || !g_hTab) return;
     GetClientRect(g_hMain, &rc);
-    MoveWindow(g_hTab, 0, TOOL_H, rc.right, TAB_H, TRUE);
-    y = TOOL_H + TAB_H;
+    MoveWindow(g_hTab, 0, TOP_H, rc.right, TAB_H, TRUE);
+    y = TOP_H + TAB_H;
     h = rc.bottom - y;
     if (h < 0) h = 0;
     tw = g_treeWidth;
@@ -3127,9 +3241,13 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         ui_font_create();
         hf = g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
+        g_hMenuBar = CreateWindowExW(0, MENUCLASS, NULL,
+            WS_CHILD | WS_VISIBLE,
+            0, 0, rc.right, MENU_H, h, (HMENU)(INT_PTR)9, g_hInst, NULL);
+
         g_hTab = CreateWindowExW(0, WC_TABCONTROLW, NULL,
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_OWNERDRAWFIXED,
-            0, TOOL_H, rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
+            0, TOP_H, rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
         if (g_hTab) {
             g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
                 (LONG_PTR)(INT_PTR)tab_proc);
@@ -3139,12 +3257,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         g_hTree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS |
             TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_EDITLABELS,
-            0, TOOL_H + TAB_H, g_treeWidth, rc.bottom - TOOL_H - TAB_H,
+            0, TOP_H + TAB_H, g_treeWidth, rc.bottom - TOP_H - TAB_H,
             h, (HMENU)(INT_PTR)2, g_hInst, NULL);
 
         g_hSplit = CreateWindowExW(0, SPLIT_CLASS, NULL,
             WS_CHILD | WS_VISIBLE,
-            g_treeWidth, TOOL_H + TAB_H, SPLIT_W, rc.bottom - TOOL_H - TAB_H,
+            g_treeWidth, TOP_H + TAB_H, SPLIT_W, rc.bottom - TOP_H - TAB_H,
             h, NULL, g_hInst, NULL);
 
         if (!LoadLibraryW(L"Msftedit.dll")) {
@@ -3154,15 +3272,14 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         g_hEdit = CreateWindowExW(0, richCls, NULL,
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL | WS_HSCROLL |
             ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
-            g_treeWidth + SPLIT_W, TOOL_H + TAB_H,
+            g_treeWidth + SPLIT_W, TOP_H + TAB_H,
             (rc.right > g_treeWidth + SPLIT_W) ? rc.right - g_treeWidth - SPLIT_W : 0,
-            rc.bottom - TOOL_H - TAB_H,
+            rc.bottom - TOP_H - TAB_H,
             h, (HMENU)(INT_PTR)3, g_hInst, NULL);
 
         if (!g_hTab || !g_hTree || !g_hSplit || !g_hEdit) return -1;
 
         toolbar_create(h);
-        menu_theme_apply(h);
 
         SendMessageW(g_hTab, WM_SETFONT, (WPARAM)hf, TRUE);
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
@@ -3667,7 +3784,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     wc.lpszClassName = SPLIT_CLASS;
     RegisterClassW(&wc);
 
+    wc.lpfnWndProc = menubar_proc;
+    wc.style = 0;
+    wc.lpszClassName = MENUCLASS;
+    RegisterClassW(&wc);
+
     build_accel();
+    build_menus();
     prefs_init_path();
     prefs_load();
     mru_load();
@@ -3676,7 +3799,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, 980, 680,
-        NULL, build_menubar(), hInst, NULL);
+        NULL, NULL, hInst, NULL);
     if (!hMain) return 1;
     g_hMain = hMain;
 
