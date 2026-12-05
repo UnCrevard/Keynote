@@ -35,6 +35,7 @@
 #define SPLIT_CLASS L"MiniNoteSplitter"
 #define PROMPT_CLASS L"MiniNotePrompt"
 #define KNT_MAGIC   "KNT1"
+#define SET_MAGIC   "SET1"
 #define NO_PARENT   0xFFFFFFFFu
 #define TAB_H       30
 #define SPLIT_W     5
@@ -88,6 +89,7 @@ static int    g_treeWidth = 230;
 static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
+static WCHAR  g_iniPath[MAX_PATH];
 static COLORREF g_defBk = RGB(255, 255, 255);
 static COLORREF g_defText = RGB(0, 0, 0);
 static WCHAR  g_defFace[LF_FACESIZE];
@@ -122,6 +124,7 @@ static void   fmt_toggle(DWORD mask, DWORD effect);
 static void   fmt_color(void);
 static void   fmt_font(void);
 static void   prefs_apply(void);
+static void   prefs_init_path(void);
 static void   prefs_bgcolor(void);
 static void   prefs_textcolor(void);
 static void   prefs_font(void);
@@ -538,6 +541,12 @@ static BOOL doc_save_to(const WCHAR *path)
         for (n = b->root.firstChild; n; n = n->next) ser_note(&ob, n, NO_PARENT, &ctr);
     }
 
+    ob_put(&ob, SET_MAGIC, 4);
+    ob_u32(&ob, (UINT)g_defBk);
+    ob_u32(&ob, (UINT)g_defText);
+    ob_u32(&ob, (UINT)g_treeBk);
+    ob_u32(&ob, (UINT)g_treeText);
+
     f = _wfopen(path, L"wb");
     if (!f) {
         free(ob.p);
@@ -565,6 +574,8 @@ static BOOL doc_load_from(const WCHAR *path)
     BYTE *data = NULL;
     INBUF in;
     UINT nBooks = 0, i;
+    UINT docSet[4];
+    BOOL hasSet = FALSE;
     BOOK **books = NULL;
     int nbooks = 0, ok = 1;
 
@@ -645,6 +656,19 @@ static BOOL doc_load_from(const WCHAR *path)
         }
     }
 
+    if (ok && in.len - in.pos >= 20 && memcmp(in.p + in.pos, SET_MAGIC, 4) == 0) {
+        UINT c[4], j;
+        BOOL full = TRUE;
+
+        in.pos += 4;
+        for (j = 0; j < 4; j++)
+            if (!in_u32(&in, &c[j])) { full = FALSE; break; }
+        if (full) {
+            hasSet = TRUE;
+            docSet[0] = c[0]; docSet[1] = c[1]; docSet[2] = c[2]; docSet[3] = c[3];
+        }
+    }
+
     free(data);
     if (!ok) {
         for (i = 0; i < (UINT)nbooks; i++) book_free(books[i]);
@@ -660,9 +684,17 @@ static BOOL doc_load_from(const WCHAR *path)
     g_dirty = FALSE;
     wcsncpy(g_file, path, MAX_PATH - 1);
     g_file[MAX_PATH - 1] = 0;
+    if (hasSet) {
+        g_defBk = (COLORREF)docSet[0];
+        g_defText = (COLORREF)docSet[1];
+        g_treeBk = (COLORREF)docSet[2];
+        g_treeText = (COLORREF)docSet[3];
+    }
 
     tabs_rebuild();
     tree_rebuild();
+    prefs_apply();
+    tree_prefs_apply();
     update_title();
     return TRUE;
 
@@ -1134,7 +1166,7 @@ static void fmt_font(void)
 /* ------------------------------------------------------------------ */
 /* Parametres : style par defaut des notes                             */
 
-#define PREFS_FILE L"mininote.ini"
+#define PREFS_NAME L"mininote.ini"
 
 static void prefs_apply(void)
 {
@@ -1161,7 +1193,7 @@ static void prefs_put_color(const WCHAR *sec, const WCHAR *name, COLORREF c)
     WCHAR buf[8];
 
     swprintf(buf, 8, L"%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
-    WritePrivateProfileStringW(sec, name, buf, PREFS_FILE);
+    WritePrivateProfileStringW(sec, name, buf, g_iniPath);
 }
 
 static void prefs_put_uint(const WCHAR *sec, const WCHAR *name, UINT v)
@@ -1169,17 +1201,17 @@ static void prefs_put_uint(const WCHAR *sec, const WCHAR *name, UINT v)
     WCHAR buf[16];
 
     swprintf(buf, 16, L"%u", v);
-    WritePrivateProfileStringW(sec, name, buf, PREFS_FILE);
+    WritePrivateProfileStringW(sec, name, buf, g_iniPath);
 }
 
 static UINT prefs_get_uint(const WCHAR *sec, const WCHAR *name, UINT def)
 {
-    return GetPrivateProfileIntW(sec, name, def, PREFS_FILE);
+    return GetPrivateProfileIntW(sec, name, def, g_iniPath);
 }
 
 static void prefs_get_str(const WCHAR *sec, const WCHAR *name, WCHAR *out)
 {
-    GetPrivateProfileStringW(sec, name, L"", out, LF_FACESIZE, PREFS_FILE);
+    GetPrivateProfileStringW(sec, name, L"", out, LF_FACESIZE, g_iniPath);
 }
 
 static COLORREF prefs_get_color(const WCHAR *sec, const WCHAR *name, COLORREF def)
@@ -1187,7 +1219,7 @@ static COLORREF prefs_get_color(const WCHAR *sec, const WCHAR *name, COLORREF de
     WCHAR buf[16];
     unsigned r, g, b;
 
-    GetPrivateProfileStringW(sec, name, L"", buf, 16, PREFS_FILE);
+    GetPrivateProfileStringW(sec, name, L"", buf, 16, g_iniPath);
     if (swscanf(buf, L"%2x%2x%2x", &r, &g, &b) == 3) return RGB(r, g, b);
     return def;
 }
@@ -1196,14 +1228,25 @@ static void prefs_save(void)
 {
     prefs_put_color(L"notes", L"BkColor",    g_defBk);
     prefs_put_color(L"notes", L"TextColor",  g_defText);
-    WritePrivateProfileStringW(L"notes", L"FontFace", g_defFace, PREFS_FILE);
+    WritePrivateProfileStringW(L"notes", L"FontFace", g_defFace, g_iniPath);
     prefs_put_uint(L"notes", L"FontHeight",  g_defHeight);
     prefs_put_uint(L"notes", L"FontEffects", g_defEffects);
     prefs_put_color(L"tree", L"BkColor",    g_treeBk);
     prefs_put_color(L"tree", L"TextColor",  g_treeText);
-    WritePrivateProfileStringW(L"tree", L"FontFace", g_treeFace, PREFS_FILE);
+    WritePrivateProfileStringW(L"tree", L"FontFace", g_treeFace, g_iniPath);
     prefs_put_uint(L"tree", L"FontHeight",  g_treeHeight);
     prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
+}
+
+static void prefs_init_path(void)
+{
+    WCHAR *p;
+    DWORD n = GetModuleFileNameW(NULL, g_iniPath, MAX_PATH);
+
+    if (n == 0 || n >= MAX_PATH) { g_iniPath[0] = 0; return; }
+    p = g_iniPath + n;
+    while (p > g_iniPath && p[-1] != L'\\' && p[-1] != L'/') p--;
+    lstrcpynW(p, PREFS_NAME, (int)(MAX_PATH - (p - g_iniPath)));
 }
 
 static void prefs_load(void)
@@ -1218,7 +1261,7 @@ static void prefs_load(void)
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
-    if (GetFileAttributesW(PREFS_FILE) == INVALID_FILE_ATTRIBUTES) {
+    if (GetFileAttributesW(g_iniPath) == INVALID_FILE_ATTRIBUTES) {
         prefs_save();
         return;
     }
@@ -1251,12 +1294,22 @@ static BOOL prefs_pick_color(COLORREF *val)
 
 static void prefs_bgcolor(void)
 {
-    if (prefs_pick_color(&g_defBk)) { prefs_apply(); prefs_save(); }
+    if (prefs_pick_color(&g_defBk)) {
+        prefs_apply();
+        prefs_save();
+        g_dirty = TRUE;
+        update_title();
+    }
 }
 
 static void prefs_textcolor(void)
 {
-    if (prefs_pick_color(&g_defText)) { prefs_apply(); prefs_save(); }
+    if (prefs_pick_color(&g_defText)) {
+        prefs_apply();
+        prefs_save();
+        g_dirty = TRUE;
+        update_title();
+    }
 }
 
 static void prefs_font(void)
@@ -1551,10 +1604,20 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_PREF_FONT:   prefs_font(); break;
         case IDM_PREF_RESET:  prefs_reset(); break;
         case IDM_PREF_TREE_BK:
-            if (prefs_pick_color(&g_treeBk)) { tree_prefs_apply(); prefs_save(); }
+            if (prefs_pick_color(&g_treeBk)) {
+                tree_prefs_apply();
+                prefs_save();
+                g_dirty = TRUE;
+                update_title();
+            }
             break;
         case IDM_PREF_TREE_TXTCOL:
-            if (prefs_pick_color(&g_treeText)) { tree_prefs_apply(); prefs_save(); }
+            if (prefs_pick_color(&g_treeText)) {
+                tree_prefs_apply();
+                prefs_save();
+                g_dirty = TRUE;
+                update_title();
+            }
             break;
         case IDM_PREF_TREE_FONT: tree_prefs_font(); break;
         case IDM_PREF_TREE_RESET: tree_prefs_reset(); break;
@@ -1659,6 +1722,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     RegisterClassW(&wc);
 
     build_accel();
+    prefs_init_path();
     prefs_load();
 
     hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
