@@ -20,7 +20,7 @@ else
 endif
 endif
 CFLAGS  ?= -O2 -s -Wall -Wextra -DUNICODE -D_UNICODE -municode -mwindows
-LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
+LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lole32 -ldwmapi
 
 mininote.exe: mininote.o resources.o
 	$(CC) $(CFLAGS) -o $@ mininote.o resources.o $(LDLIBS)

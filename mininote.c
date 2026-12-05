@@ -26,6 +26,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <shlobj.h>
 #include <richedit.h>
 #include <dwmapi.h>
 #include <stdio.h>
@@ -49,6 +50,19 @@
 #define TOOL_H      30
 #define SPLIT_W     5
 #define ID_EDIT     100
+#define PREFS_CLASS L"MiniNotePrefs"
+#define IDP_UIFONT  500
+#define IDP_NBK     501
+#define IDP_NTXT    502
+#define IDP_NFONT   503
+#define IDP_NRESET  504
+#define IDP_TBK     505
+#define IDP_TTXT    506
+#define IDP_TFONT   507
+#define IDP_TRESET  508
+#define IDP_PATH    509
+#define IDP_BBROWSE 510
+#define IDP_BDEF    511
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
@@ -61,9 +75,7 @@ enum {
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
     IDM_VIEW_WRAP,
     IDM_ABOUT,
-    IDM_PREF_BK, IDM_PREF_TXTCOL, IDM_PREF_FONT, IDM_PREF_RESET,
-    IDM_PREF_TREE_BK, IDM_PREF_TREE_TXTCOL, IDM_PREF_TREE_FONT, IDM_PREF_TREE_RESET,
-    IDM_PREF_UIFONT
+    IDM_PREF_DIALOG
 };
 
 enum {
@@ -98,7 +110,7 @@ typedef struct { BYTE *p; size_t len, cap; } OUTBUF;
 /* Globals                                                             */
 
 static HINSTANCE g_hInst;
-static HWND   g_hMain, g_hTab, g_hTree, g_hEdit, g_hSplit, g_hPrompt;
+static HWND   g_hMain, g_hTab, g_hTree, g_hEdit, g_hSplit, g_hPrompt, g_hPrefs;
 static HACCEL g_hAccel;
 static BOOK **g_books;
 static int    g_nBooks, g_curBook = -1;
@@ -113,6 +125,7 @@ static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
 static WCHAR  g_iniPath[MAX_PATH];
+static WCHAR  g_backupDir[MAX_PATH];
 static WCHAR  g_uiFace[LF_FACESIZE];
 static UINT   g_uiPts;
 static WCHAR  g_mru[MRU_MAX][MAX_PATH];
@@ -170,6 +183,7 @@ static void   fmt_color(void);
 static void   fmt_font(void);
 static void   prefs_apply(void);
 static void   prefs_init_path(void);
+static void   settings_open(void);
 static void   prefs_bgcolor(void);
 static void   prefs_textcolor(void);
 static void   prefs_font(void);
@@ -694,61 +708,31 @@ static void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
     for (c = n->firstChild; c; c = c->next) ser_note(ob, c, idx, ctr);
 }
 
-/* Versionnage : apres chaque sauvegarde, copie horodatee du fichier dans
- * <fichier>.versions/ (une copie par minute au plus, 30 versions conservees) */
-
-static void version_prune(const WCHAR *folder, int keep)
-{
-    for (;;) {
-        WCHAR spec[MAX_PATH + 300], del[MAX_PATH + 320];
-        WIN32_FIND_DATAW fd, oldest;
-        HANDLE h;
-        int cnt = 0;
-        BOOL have = FALSE;
-
-        swprintf(spec, MAX_PATH + 300, L"%s\\*.notes", folder);
-        h = FindFirstFileW(spec, &fd);
-        if (h == INVALID_HANDLE_VALUE) return;
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            cnt++;
-            if (!have || lstrcmpiW(fd.cFileName, oldest.cFileName) < 0) {
-                oldest = fd;
-                have = TRUE;
-            }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-        if (cnt <= keep) return;
-        swprintf(del, MAX_PATH + 320, L"%s\\%s", folder, oldest.cFileName);
-        if (!DeleteFileW(del)) return;
-    }
-}
+/* Versionnage illimite : apres chaque sauvegarde, copie horodatee du fichier
+ * dans le dossier configure, sinon a cote du fichier (<fichier>.versions/) */
 
 static void version_backup(const WCHAR *path)
 {
-    static ULONGLONG lastVer;
     const WCHAR *p;
     WCHAR folder[MAX_PATH + 300], vfile[MAX_PATH + 340];
     SYSTEMTIME st;
-    ULONGLONG now = GetTickCount64();
     int baseLen;
 
     p = wcsrchr(path, L'\\');
     if (!p) p = wcsrchr(path, L'/');
     if (!p) return;
     baseLen = (int)(p - path);
-    if (lastVer && now - lastVer < 60000) return;
-    swprintf(folder, MAX_PATH + 300, L"%.*s\\%s.versions", baseLen, path, p + 1);
+    if (g_backupDir[0])
+        lstrcpynW(folder, g_backupDir, MAX_PATH + 300);
+    else
+        swprintf(folder, MAX_PATH + 300, L"%.*s\\%s.versions", baseLen, path, p + 1);
     CreateDirectoryW(folder, NULL);
     GetLocalTime(&st);
     swprintf(vfile, MAX_PATH + 340,
         L"%s\\%s-%04u%02u%02u-%02u%02u%02u.notes",
         folder, p + 1, st.wYear, st.wMonth, st.wDay,
         st.wHour, st.wMinute, st.wSecond);
-    if (CopyFileW(path, vfile, TRUE)) {
-        lastVer = now;
-        version_prune(folder, 30);
-    }
+    CopyFileW(path, vfile, FALSE);
 }
 
 static BOOL doc_save_to(const WCHAR *path)
@@ -1064,6 +1048,235 @@ static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label,
     return g_promptOk ? g_promptText : NULL;
 }
 
+/* ------------------------------------------------------------------ */
+/* Boite de dialogue Parametres                                        */
+
+static void prefs_btn_draw(DRAWITEMSTRUCT *d)
+{
+    WCHAR txt[128];
+    HFONT f, of;
+    RECT rc = d->rcItem;
+    HBRUSH br;
+
+    GetWindowTextW(d->hwndItem, txt, 128);
+    br = CreateSolidBrush(g_dark ? ((d->itemState & ODS_SELECTED) ? RGB(60, 60, 60)
+                                 : RGB(48, 48, 48)) : GetSysColor(COLOR_BTNFACE));
+    FillRect(d->hDC, &rc, br);
+    DeleteObject(br);
+    FrameRect(d->hDC, &rc, (HBRUSH)GetStockObject(GRAY_BRUSH));
+    SetTextColor(d->hDC, g_dark ? RGB(230, 230, 230) : RGB(0, 0, 0));
+    SetBkMode(d->hDC, TRANSPARENT);
+    f = g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    of = (HFONT)SelectObject(d->hDC, f);
+    DrawTextW(d->hDC, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(d->hDC, of);
+    if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
+}
+
+static void prefs_path_update(HWND h)
+{
+    SetWindowTextW(GetDlgItem(h, IDP_PATH),
+        g_backupDir[0] ? g_backupDir : L"(a cote du fichier)");
+}
+
+static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_ERASEBKGND:
+        if (g_dark) {
+            RECT rc;
+            GetClientRect(h, &rc);
+            FillRect((HDC)w, &rc, g_hbrMain);
+            return 1;
+        }
+        break;
+
+    case WM_DRAWITEM:
+        prefs_btn_draw((DRAWITEMSTRUCT *)l);
+        return TRUE;
+
+    case WM_CTLCOLORSTATIC:
+        if (g_dark) {
+            SetBkMode((HDC)w, TRANSPARENT);
+            SetTextColor((HDC)w, RGB(230, 230, 230));
+            return (LRESULT)g_hbrMain;
+        }
+        break;
+
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDP_UIFONT: prefs_uifont(); return 0;
+        case IDP_NBK:    prefs_bgcolor(); return 0;
+        case IDP_NTXT:   prefs_textcolor(); return 0;
+        case IDP_NFONT:  prefs_font(); return 0;
+        case IDP_NRESET: prefs_reset(); return 0;
+        case IDP_TBK:
+            if (prefs_pick_color(&g_treeBk)) {
+                g_autoTree = 0;
+                tree_prefs_apply();
+                prefs_save();
+                g_dirty = TRUE;
+                update_title();
+            }
+            return 0;
+        case IDP_TTXT:
+            if (prefs_pick_color(&g_treeText)) {
+                g_autoTree = 0;
+                tree_prefs_apply();
+                prefs_save();
+                g_dirty = TRUE;
+                update_title();
+            }
+            return 0;
+        case IDP_TFONT:  tree_prefs_font(); return 0;
+        case IDP_TRESET: tree_prefs_reset(); return 0;
+        case IDP_BBROWSE: {
+            BROWSEINFOW bi;
+            LPITEMIDLIST pidl;
+            WCHAR buf[MAX_PATH];
+
+            memset(&bi, 0, sizeof(bi));
+            bi.hwndOwner = h;
+            bi.lpszTitle = L"Dossier des versions";
+            bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+            pidl = SHBrowseForFolderW(&bi);
+            if (pidl) {
+                if (SHGetPathFromIDListW(pidl, buf)) {
+                    lstrcpynW(g_backupDir, buf, MAX_PATH);
+                    prefs_save();
+                }
+                CoTaskMemFree(pidl);
+            }
+            prefs_path_update(h);
+            return 0;
+        }
+        case IDP_BDEF:
+            g_backupDir[0] = 0;
+            prefs_save();
+            prefs_path_update(h);
+            return 0;
+        case IDOK:
+        case IDCANCEL:
+            g_hPrefs = NULL;
+            DestroyWindow(h);
+            return 0;
+        }
+        break;
+
+    case WM_CLOSE:
+        g_hPrefs = NULL;
+        DestroyWindow(h);
+        return 0;
+
+    case WM_DESTROY:
+        if (g_hPrefs == h) g_hPrefs = NULL;
+        break;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
+static HWND prefs_ctl(HWND parent, const WCHAR *cls, const WCHAR *txt,
+                      DWORD style, int x, int y, int wd, int ht, UINT id)
+{
+    HWND c = CreateWindowExW(0, cls, txt, WS_CHILD | WS_VISIBLE | style,
+        x, y, wd, ht, parent, (HMENU)(INT_PTR)id, g_hInst, NULL);
+    SendMessageW(c, WM_SETFONT,
+        (WPARAM)(g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    return c;
+}
+
+static void settings_open(void)
+{
+    static BOOL registered = FALSE;
+    RECT rc;
+    HFONT hf;
+    HWND c;
+    MSG msg;
+
+    if (g_hPrefs) {
+        SetForegroundWindow(g_hPrefs);
+        return;
+    }
+    if (!g_hMain) return;
+    hf = g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+
+    if (!registered) {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = prefs_proc;
+        wc.hInstance = g_hInst;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = NULL;
+        wc.lpszClassName = PREFS_CLASS;
+        RegisterClassW(&wc);
+        registered = TRUE;
+    }
+
+    rc.left = 0; rc.top = 0; rc.right = 450; rc.bottom = 500;
+    AdjustWindowRectEx(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
+
+    g_hPrefs = CreateWindowExW(0, PREFS_CLASS, L"Parametres",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+        g_hMain, NULL, g_hInst, NULL);
+    if (!g_hPrefs) return;
+
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Interface", 0, 14, 12, 200, 20, 0);
+    SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Police de l'interface...",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 36, 200, 28, IDP_UIFONT);
+
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Notes (style par defaut)", 0, 14, 82, 250, 20, 0);
+    SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur de fond...",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 106, 200, 28, IDP_NBK);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur du texte...",
+        WS_TABSTOP | BS_OWNERDRAW, 234, 106, 200, 28, IDP_NTXT);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Police...",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 142, 200, 28, IDP_NFONT);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Reinitialiser",
+        WS_TABSTOP | BS_OWNERDRAW, 234, 142, 200, 28, IDP_NRESET);
+
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Arbre", 0, 14, 188, 200, 20, 0);
+    SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur de fond...",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 212, 200, 28, IDP_TBK);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Couleur du texte...",
+        WS_TABSTOP | BS_OWNERDRAW, 234, 212, 200, 28, IDP_TTXT);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Police...",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 248, 200, 28, IDP_TFONT);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Reinitialiser",
+        WS_TABSTOP | BS_OWNERDRAW, 234, 248, 200, 28, IDP_TRESET);
+
+    c = prefs_ctl(g_hPrefs, L"STATIC", L"Sauvegarde des versions (illimitees)", 0, 14, 294, 320, 20, 0);
+    SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
+    prefs_ctl(g_hPrefs, L"STATIC", L"Dossier des versions :",
+        0, 24, 322, 200, 18, 0);
+    c = prefs_ctl(g_hPrefs, L"EDIT", L"",
+        WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 24, 344, 280, 24, IDP_PATH);
+    SendMessageW(c, EM_SETREADONLY, TRUE, 0);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Parcourir...",
+        WS_TABSTOP | BS_OWNERDRAW, 314, 342, 120, 28, IDP_BBROWSE);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"A cote du fichier",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 376, 160, 28, IDP_BDEF);
+    prefs_path_update(g_hPrefs);
+
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Fermer",
+        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 420, 98, 30, IDCANCEL);
+
+    EnableWindow(g_hMain, FALSE);
+    ShowWindow(g_hPrefs, SW_SHOW);
+
+    while (g_hPrefs && GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(g_hPrefs, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(g_hMain, TRUE);
+    SetActiveWindow(g_hMain);
+}
+
 /* Retour automatique a la ligne dans l'editeur */
 
 static void wrap_apply(void)
@@ -1103,7 +1316,7 @@ static HFONT ui_menu_font(void)
 static HMENU build_menubar(void)
 {
     HMENU mb = CreateMenu();
-    HMENU m, n;
+    HMENU m;
 
     m = CreatePopupMenu();
     menu_item(m, IDM_NEWDOC,  L"&Nouveau");
@@ -1161,22 +1374,7 @@ static HMENU build_menubar(void)
     menu_popup(mb, m, L"Afficha&ge");
 
     m = CreatePopupMenu();
-    menu_item(m, IDM_PREF_UIFONT, L"Police de l'interface...");
-    menu_sep(m);
-    n = CreatePopupMenu();
-    menu_item(n, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
-    menu_item(n, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
-    menu_item(n, IDM_PREF_FONT,   L"&Police par defaut...");
-    menu_sep(n);
-    menu_item(n, IDM_PREF_RESET,  L"&Reinitialiser");
-    menu_popup(m, n, L"&Notes");
-    n = CreatePopupMenu();
-    menu_item(n, IDM_PREF_TREE_BK,     L"Couleur de &fond...");
-    menu_item(n, IDM_PREF_TREE_TXTCOL, L"Couleur du &texte...");
-    menu_item(n, IDM_PREF_TREE_FONT,   L"&Police...");
-    menu_sep(n);
-    menu_item(n, IDM_PREF_TREE_RESET,  L"&Reinitialiser");
-    menu_popup(m, n, L"&Arbre");
+    menu_item(m, IDM_PREF_DIALOG, L"&Parametres...");
     menu_popup(mb, m, L"Param&etres");
 
     m = CreatePopupMenu();
@@ -2121,6 +2319,7 @@ static void prefs_save(void)
     prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
     WritePrivateProfileStringW(L"ui", L"FontFace", g_uiFace, g_iniPath);
     prefs_put_uint(L"ui", L"FontPts", g_uiPts);
+    WritePrivateProfileStringW(L"backup", L"Dir", g_backupDir, g_iniPath);
 }
 
 static void prefs_init_path(void)
@@ -2146,6 +2345,7 @@ static void prefs_load(void)
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
+    g_backupDir[0] = 0;
     g_dark = prefs_is_dark();
     g_autoNotes = prefs_get_uint(L"theme", L"AutoNotes", 1);
     g_autoTree = prefs_get_uint(L"theme", L"AutoTree", 1);
@@ -2180,6 +2380,7 @@ static void prefs_load(void)
     prefs_get_str(L"ui", L"FontFace", g_uiFace);
     g_uiPts = prefs_get_uint(L"ui", L"FontPts", 0);
     if (g_uiPts > 72) g_uiPts = 72;
+    GetPrivateProfileStringW(L"backup", L"Dir", L"", g_backupDir, MAX_PATH, g_iniPath);
 }
 
 static BOOL prefs_pick_color(COLORREF *val)
@@ -2723,31 +2924,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDT_ALIGN_R: fmt_align(PFA_RIGHT); break;
         case IDT_INK:    fmt_color(); break;
         case IDT_BKG:   fmt_back_color(); break;
-        case IDM_PREF_UIFONT: prefs_uifont(); break;
-        case IDM_PREF_BK:     prefs_bgcolor(); break;
-        case IDM_PREF_TXTCOL: prefs_textcolor(); break;
-        case IDM_PREF_FONT:   prefs_font(); break;
-        case IDM_PREF_RESET:  prefs_reset(); break;
-        case IDM_PREF_TREE_BK:
-            if (prefs_pick_color(&g_treeBk)) {
-                g_autoTree = 0;
-                tree_prefs_apply();
-                prefs_save();
-                g_dirty = TRUE;
-                update_title();
-            }
-            break;
-        case IDM_PREF_TREE_TXTCOL:
-            if (prefs_pick_color(&g_treeText)) {
-                g_autoTree = 0;
-                tree_prefs_apply();
-                prefs_save();
-                g_dirty = TRUE;
-                update_title();
-            }
-            break;
-        case IDM_PREF_TREE_FONT: tree_prefs_font(); break;
-        case IDM_PREF_TREE_RESET: tree_prefs_reset(); break;
+        case IDM_PREF_DIALOG: settings_open(); break;
         case IDM_ABOUT:
             MessageBoxW(h,
                 L"MiniNote - notes hierarchiques en RTF.\n\n"
