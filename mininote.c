@@ -67,12 +67,21 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define IDP_BDEF    511
 #define IDP_AINDENT 512
 #define IDP_ALBL    513
+#define FIND_CLASS  L"MiniNoteFind"
+#define IDF_FIND    520
+#define IDF_REPL    521
+#define IDF_CASE    522
+#define IDF_CASEL   523
+#define IDF_NEXT    524
+#define IDF_PREV    525
+#define IDF_REPL1   526
+#define IDF_REPLALL 527
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
-    IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP,
+    IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP, IDM_EDIT_FIND,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_NOTE_UP, IDM_NOTE_DOWN, IDM_NOTE_LEFT, IDM_NOTE_RIGHT,
@@ -114,7 +123,7 @@ typedef struct { BYTE *p; size_t len, cap; } OUTBUF;
 /* Globals                                                             */
 
 static HINSTANCE g_hInst;
-static HWND   g_hMain, g_hTab, g_hTree, g_hEdit, g_hSplit, g_hPrompt, g_hPrefs;
+static HWND   g_hMain, g_hTab, g_hTree, g_hEdit, g_hSplit, g_hPrompt, g_hPrefs, g_hFind;
 static HACCEL g_hAccel;
 static BOOK **g_books;
 static int    g_nBooks, g_curBook = -1;
@@ -191,6 +200,7 @@ static void   prefs_init_path(void);
 static void   settings_open(void);
 static BOOL   prefs_pick_color(COLORREF *val);
 static FN_SETWINDOWTHEME theme_set_window_theme(void);
+static void   find_open(void);
 static void   prefs_bgcolor(void);
 static void   prefs_textcolor(void);
 static void   prefs_font(void);
@@ -1310,6 +1320,312 @@ static void settings_open(void)
     SetActiveWindow(g_hMain);
 }
 
+/* ------------------------------------------------------------------ */
+/* Boite de dialogue Rechercher / Remplacer                            */
+
+static WCHAR *edit_full_text(int *lenOut)
+{
+    int n;
+    WCHAR *buf;
+
+    if (!g_hEdit) return NULL;
+    n = GetWindowTextLengthW(g_hEdit);
+    buf = xmalloc(((size_t)n + 1) * sizeof(WCHAR));
+    GetWindowTextW(g_hEdit, buf, n + 1);
+    buf[n] = 0;
+    if (lenOut) *lenOut = n;
+    return buf;
+}
+
+/* Recherche `what` dans text a partir de `from` (avant/arriere) ;
+ * renvoie l'indice ou -1 */
+
+static int find_from(const WCHAR *text, int len, int from, BOOL down,
+                     BOOL matchCase, const WCHAR *what)
+{
+    int wlen = lstrlenW(what);
+    WCHAR *hay, *needle;
+    int i, found = -1;
+
+    if (wlen == 0 || wlen > len) return -1;
+    if (from < 0) from = 0;
+    hay = xmalloc(((size_t)len + 1) * sizeof(WCHAR));
+    needle = xmalloc(((size_t)wlen + 1) * sizeof(WCHAR));
+    memcpy(hay, text, (size_t)len * sizeof(WCHAR));
+    hay[len] = 0;
+    memcpy(needle, what, (size_t)wlen * sizeof(WCHAR));
+    needle[wlen] = 0;
+    if (!matchCase) {
+        CharUpperBuffW(hay, len);
+        CharUpperBuffW(needle, wlen);
+    }
+    if (down) {
+        for (i = from; i + wlen <= len; i++)
+            if (memcmp(hay + i, needle, (size_t)wlen * sizeof(WCHAR)) == 0) { found = i; break; }
+    } else {
+        if (from > len - wlen) from = len - wlen;
+        for (i = from; i >= 0; i--)
+            if (memcmp(hay + i, needle, (size_t)wlen * sizeof(WCHAR)) == 0) { found = i; break; }
+    }
+    free(hay);
+    free(needle);
+    return found;
+}
+
+static BOOL do_find(HWND hDlg, BOOL down)
+{
+    CHARRANGE cr;
+    WCHAR what[256];
+    WCHAR *text;
+    int len, from, found;
+    BOOL matchCase;
+
+    if (!g_hEdit) return FALSE;
+    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
+    if (!what[0]) return FALSE;
+    matchCase = IsDlgButtonChecked(hDlg, IDF_CASE) == BST_CHECKED;
+    text = edit_full_text(&len);
+    if (!text) return FALSE;
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    from = down ? cr.cpMax : cr.cpMin - 1;
+    found = find_from(text, len, from, down, matchCase, what);
+    if (found < 0)
+        found = down ? find_from(text, len, 0, TRUE, matchCase, what)
+                     : find_from(text, len, len - 1, FALSE, matchCase, what);
+    free(text);
+    if (found < 0) {
+        MessageBoxW(hDlg, L"Introuvable.", APP_NAME, MB_ICONINFORMATION);
+        return FALSE;
+    }
+    cr.cpMin = found;
+    cr.cpMax = found + lstrlenW(what);
+    SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SendMessageW(g_hEdit, EM_SCROLLCARET, 0, 0);
+    return TRUE;
+}
+
+static void do_replace(HWND hDlg)
+{
+    CHARRANGE cr;
+    WCHAR what[256], repl[256];
+    WCHAR *text;
+    int len, f, wlen, rlen;
+    BOOL matchCase;
+
+    if (!g_hEdit) return;
+    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
+    GetWindowTextW(GetDlgItem(hDlg, IDF_REPL), repl, 256);
+    wlen = lstrlenW(what);
+    rlen = lstrlenW(repl);
+    if (!wlen) return;
+    matchCase = IsDlgButtonChecked(hDlg, IDF_CASE) == BST_CHECKED;
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    if (cr.cpMax - cr.cpMin == wlen) {
+        text = edit_full_text(&len);
+        if (text) {
+            f = find_from(text + cr.cpMin, wlen, 0, TRUE, matchCase, what);
+            free(text);
+            if (f == 0) {
+                SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)repl);
+                cr.cpMax = cr.cpMin + rlen;
+                SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+                g_dirty = TRUE;
+                update_title();
+            }
+        }
+    }
+    do_find(hDlg, TRUE);
+}
+
+static void do_replace_all(HWND hDlg)
+{
+    WCHAR what[256], repl[256];
+    WCHAR *text;
+    int len, pos = 0, f, wlen, rlen, count = 0;
+    BOOL matchCase;
+    CHARRANGE cr;
+
+    if (!g_hEdit) return;
+    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
+    GetWindowTextW(GetDlgItem(hDlg, IDF_REPL), repl, 256);
+    wlen = lstrlenW(what);
+    rlen = lstrlenW(repl);
+    if (!wlen) return;
+    matchCase = IsDlgButtonChecked(hDlg, IDF_CASE) == BST_CHECKED;
+    for (;;) {
+        text = edit_full_text(&len);
+        if (!text) break;
+        f = find_from(text, len, pos, TRUE, matchCase, what);
+        free(text);
+        if (f < 0) break;
+        cr.cpMin = f;
+        cr.cpMax = f + wlen;
+        SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+        SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)repl);
+        pos = f + rlen;
+        count++;
+    }
+    if (!count) {
+        MessageBoxW(hDlg, L"Introuvable.", APP_NAME, MB_ICONINFORMATION);
+    } else {
+        g_dirty = TRUE;
+        update_title();
+    }
+}
+
+static LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_ERASEBKGND:
+        if (g_dark) {
+            RECT rc;
+            GetClientRect(h, &rc);
+            FillRect((HDC)w, &rc, g_hbrMain);
+            return 1;
+        }
+        break;
+
+    case WM_DRAWITEM:
+        prefs_btn_draw((DRAWITEMSTRUCT *)l);
+        return TRUE;
+
+    case WM_CTLCOLORSTATIC:
+        if (g_dark) {
+            SetBkMode((HDC)w, TRANSPARENT);
+            SetTextColor((HDC)w, RGB(230, 230, 230));
+            return (LRESULT)g_hbrMain;
+        }
+        break;
+
+    case WM_CTLCOLOREDIT:
+        if (g_dark && g_hbrCtl) {
+            SetBkColor((HDC)w, RGB(43, 43, 43));
+            SetTextColor((HDC)w, RGB(240, 240, 240));
+            return (LRESULT)g_hbrCtl;
+        }
+        break;
+
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDOK:
+        case IDF_NEXT:  do_find(h, TRUE); return 0;
+        case IDF_PREV:  do_find(h, FALSE); return 0;
+        case IDF_REPL1: do_replace(h); return 0;
+        case IDF_REPLALL: do_replace_all(h); return 0;
+        case IDF_CASE:
+        case IDF_CASEL: {
+            HWND cb = GetDlgItem(h, IDF_CASE);
+            BOOL on;
+            if (LOWORD(w) == IDF_CASEL) {
+                on = (IsDlgButtonChecked(h, IDF_CASE) != BST_CHECKED);
+                SendMessageW(cb, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+            }
+            return 0;
+        }
+        case IDCANCEL:
+            g_hFind = NULL;
+            DestroyWindow(h);
+            return 0;
+        }
+        break;
+
+    case WM_CLOSE:
+        g_hFind = NULL;
+        DestroyWindow(h);
+        return 0;
+
+    case WM_DESTROY:
+        if (g_hFind == h) g_hFind = NULL;
+        break;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
+static void find_open(void)
+{
+    static BOOL registered = FALSE;
+    RECT rc;
+    HWND c;
+    MSG msg;
+    CHARRANGE cr;
+    WCHAR sel[256];
+
+    if (g_hFind) {
+        SetForegroundWindow(g_hFind);
+        return;
+    }
+    if (!g_hMain || !g_hEdit) return;
+
+    if (!registered) {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = find_proc;
+        wc.hInstance = g_hInst;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = NULL;
+        wc.lpszClassName = FIND_CLASS;
+        RegisterClassW(&wc);
+        registered = TRUE;
+    }
+
+    rc.left = 0; rc.top = 0; rc.right = 384; rc.bottom = 184;
+    AdjustWindowRectEx(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
+
+    g_hFind = CreateWindowExW(0, FIND_CLASS, L"Rechercher / Remplacer",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+        g_hMain, NULL, g_hInst, NULL);
+    if (!g_hFind) return;
+
+    prefs_ctl(g_hFind, L"STATIC", L"Rechercher :", 0, 14, 16, 90, 18, 0);
+    c = prefs_ctl(g_hFind, L"EDIT", L"",
+        WS_TABSTOP | ES_AUTOHSCROLL, 110, 12, 260, 24, IDF_FIND);
+    prefs_ctl(g_hFind, L"STATIC", L"Remplacer par :", 0, 14, 46, 90, 18, 0);
+    prefs_ctl(g_hFind, L"EDIT", L"",
+        WS_TABSTOP | ES_AUTOHSCROLL, 110, 42, 260, 24, IDF_REPL);
+    c = prefs_ctl(g_hFind, L"BUTTON", L"",
+        WS_TABSTOP | BS_AUTOCHECKBOX, 14, 76, 20, 18, IDF_CASE);
+    {
+        FN_SETWINDOWTHEME swt = theme_set_window_theme();
+        if (swt && g_dark) swt(c, L"DarkMode_Explorer", NULL);
+    }
+    prefs_ctl(g_hFind, L"STATIC", L"Respecter la casse",
+        SS_NOTIFY, 42, 77, 180, 18, IDF_CASEL);
+
+    prefs_ctl(g_hFind, L"BUTTON", L"Suivant",
+        WS_TABSTOP | BS_OWNERDRAW | BS_DEFPUSHBUTTON, 14, 104, 110, 28, IDF_NEXT);
+    prefs_ctl(g_hFind, L"BUTTON", L"Precedent",
+        WS_TABSTOP | BS_OWNERDRAW, 130, 104, 110, 28, IDF_PREV);
+    prefs_ctl(g_hFind, L"BUTTON", L"Remplacer",
+        WS_TABSTOP | BS_OWNERDRAW, 246, 104, 124, 28, IDF_REPL1);
+    prefs_ctl(g_hFind, L"BUTTON", L"Remplacer tout",
+        WS_TABSTOP | BS_OWNERDRAW, 14, 140, 110, 28, IDF_REPLALL);
+    prefs_ctl(g_hFind, L"BUTTON", L"Fermer",
+        WS_TABSTOP | BS_OWNERDRAW, 246, 140, 124, 28, IDCANCEL);
+
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    if (cr.cpMax > cr.cpMin && cr.cpMax - cr.cpMin < 256) {
+        sel[0] = 0;
+        if (SendMessageW(g_hEdit, EM_GETSELTEXT, 0, (LPARAM)sel))
+            SetWindowTextW(GetDlgItem(g_hFind, IDF_FIND), sel);
+    }
+    SetFocus(GetDlgItem(g_hFind, IDF_FIND));
+    SendMessageW(GetDlgItem(g_hFind, IDF_FIND), EM_SETSEL, 0, -1);
+
+    EnableWindow(g_hMain, FALSE);
+    ShowWindow(g_hFind, SW_SHOW);
+
+    while (g_hFind && GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(g_hFind, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(g_hMain, TRUE);
+    SetActiveWindow(g_hMain);
+    SetFocus(g_hEdit);
+}
+
 /* Retour automatique a la ligne dans l'editeur */
 
 static void wrap_apply(void)
@@ -1368,6 +1684,7 @@ static HMENU build_menubar(void)
     menu_item(m, IDM_EDIT_PASTE, L"Col&ler\tCtrl+V");
     menu_item(m, IDM_EDIT_DEL,   L"&Supprimer");
     menu_sep(m);
+    menu_item(m, IDM_EDIT_FIND,  L"&Rechercher / Remplacer...\tCtrl+F");
     menu_item(m, IDM_EDIT_ALL,   L"Tout &selectionner\tCtrl+A");
     menu_item(m, IDM_EDIT_DUP,   L"&Dupliquer la ligne\tCtrl+D");
     menu_item(m, IDM_EDIT_SORT,  L"&Trier les lignes...");
@@ -1439,6 +1756,7 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'V',       IDM_EDIT_PASTE },
         { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
         { FVIRTKEY | FCONTROL,        'D',       IDM_EDIT_DUP },
+        { FVIRTKEY | FCONTROL,        'F',       IDM_EDIT_FIND },
         { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
         { FVIRTKEY | FALT,            VK_UP,     IDM_NOTE_UP },
         { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
@@ -2937,6 +3255,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 SendMessageW(g_hEdit, EM_CANPASTE, 0, 0) ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(m, IDM_EDIT_ALL, g_curNote ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(m, IDM_EDIT_DUP, g_curNote ? MF_ENABLED : MF_GRAYED);
+            EnableMenuItem(m, IDM_EDIT_FIND, g_curNote ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(m, IDM_EDIT_SORT, hasSel ? MF_ENABLED : MF_GRAYED);
         }
         break;
@@ -2982,6 +3301,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         }
         case IDM_EDIT_SORT: fmt_sort_lines(); break;
         case IDM_EDIT_DUP: fmt_dup_line(); break;
+        case IDM_EDIT_FIND: find_open(); break;
         case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; wrap_apply(); break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
