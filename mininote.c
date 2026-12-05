@@ -3805,6 +3805,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     g_hMain = hMain;
 
     doc_new();
+    if (g_nMru > 0 && GetFileAttributesW(g_mru[0]) != INVALID_FILE_ATTRIBUTES)
+        doc_load_from(g_mru[0]);
     layout();
     ShowWindow(hMain, nShow);
     UpdateWindow(hMain);
