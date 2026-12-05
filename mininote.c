@@ -694,6 +694,63 @@ static void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
     for (c = n->firstChild; c; c = c->next) ser_note(ob, c, idx, ctr);
 }
 
+/* Versionnage : apres chaque sauvegarde, copie horodatee du fichier dans
+ * <fichier>.versions/ (une copie par minute au plus, 30 versions conservees) */
+
+static void version_prune(const WCHAR *folder, int keep)
+{
+    for (;;) {
+        WCHAR spec[MAX_PATH + 300], del[MAX_PATH + 320];
+        WIN32_FIND_DATAW fd, oldest;
+        HANDLE h;
+        int cnt = 0;
+        BOOL have = FALSE;
+
+        swprintf(spec, MAX_PATH + 300, L"%s\\*.notes", folder);
+        h = FindFirstFileW(spec, &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            cnt++;
+            if (!have || lstrcmpiW(fd.cFileName, oldest.cFileName) < 0) {
+                oldest = fd;
+                have = TRUE;
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        if (cnt <= keep) return;
+        swprintf(del, MAX_PATH + 320, L"%s\\%s", folder, oldest.cFileName);
+        if (!DeleteFileW(del)) return;
+    }
+}
+
+static void version_backup(const WCHAR *path)
+{
+    static ULONGLONG lastVer;
+    const WCHAR *p;
+    WCHAR folder[MAX_PATH + 300], vfile[MAX_PATH + 340];
+    SYSTEMTIME st;
+    ULONGLONG now = GetTickCount64();
+    int baseLen;
+
+    p = wcsrchr(path, L'\\');
+    if (!p) p = wcsrchr(path, L'/');
+    if (!p) return;
+    baseLen = (int)(p - path);
+    if (lastVer && now - lastVer < 60000) return;
+    swprintf(folder, MAX_PATH + 300, L"%.*s\\%s.versions", baseLen, path, p + 1);
+    CreateDirectoryW(folder, NULL);
+    GetLocalTime(&st);
+    swprintf(vfile, MAX_PATH + 340,
+        L"%s\\%s-%04u%02u%02u-%02u%02u%02u.notes",
+        folder, p + 1, st.wYear, st.wMonth, st.wDay,
+        st.wHour, st.wMinute, st.wSecond);
+    if (CopyFileW(path, vfile, TRUE)) {
+        lastVer = now;
+        version_prune(folder, 30);
+    }
+}
+
 static BOOL doc_save_to(const WCHAR *path)
 {
     OUTBUF ob;
@@ -748,6 +805,7 @@ static BOOL doc_save_to(const WCHAR *path)
     g_dirty = FALSE;
     update_title();
     mru_add(path);
+    version_backup(path);
     return TRUE;
 }
 
@@ -2566,6 +2624,11 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         SetFocus(g_hEdit);
         return 0;
 
+    case WM_ACTIVATE:
+        if (LOWORD(w) == WA_INACTIVE && g_file[0] && g_dirty && !g_loading)
+            cmd_save();
+        break;
+
     case WM_GETMINMAXINFO:
         ((MINMAXINFO *)l)->ptMinTrackSize.x = 480;
         ((MINMAXINFO *)l)->ptMinTrackSize.y = 320;
@@ -2900,9 +2963,16 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 return TRUE;
             } else if (nm->code == TVN_KEYDOWN) {
                 NMTVKEYDOWN *kd = (NMTVKEYDOWN *)l;
+                BOOL shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
                 if (kd->wVKey == VK_SPACE) {
                     note_rename();
                     return 1;
+                }
+                if (shift) {
+                    if (kd->wVKey == VK_UP)    { note_move(0); return 1; }
+                    if (kd->wVKey == VK_DOWN)  { note_move(1); return 1; }
+                    if (kd->wVKey == VK_LEFT)  { note_move(2); return 1; }
+                    if (kd->wVKey == VK_RIGHT) { note_move(3); return 1; }
                 }
             } else if (nm->code == NM_RCLICK) {
                 tree_context_menu();
