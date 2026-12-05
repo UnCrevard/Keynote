@@ -2172,6 +2172,20 @@ static int CALLBACK font_enum_cb(const LOGFONTW *lf, const TEXTMETRICW *tm,
     return 1;
 }
 
+/* Force la hauteur du champ visible des combobox a la bande outil (22 px) */
+static void toolbar_combo_fit(HWND cb)
+{
+    RECT rc;
+    int field = TOOL_H - 4;
+
+    if (!cb) return;
+    GetWindowRect(cb, &rc);
+    SendMessageW(cb, CB_SETITEMHEIGHT, (WPARAM)-1, field);
+    SendMessageW(cb, CB_SETITEMHEIGHT, 0, field);
+    SetWindowPos(cb, NULL, 0, 0, rc.right - rc.left, TOOL_H + 200,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static void toolbar_create(HWND parent)
 {
     HDC hdc;
@@ -2244,6 +2258,8 @@ static void toolbar_create(HWND parent)
 
     SendMessageW(g_hFontCombo, WM_SETFONT, (WPARAM)gui, TRUE);
     SendMessageW(g_hSizeCombo, WM_SETFONT, (WPARAM)gui, TRUE);
+    toolbar_combo_fit(g_hFontCombo);
+    toolbar_combo_fit(g_hSizeCombo);
     SendMessageW(g_hBoldBtn, WM_SETFONT, (WPARAM)g_hFontB, TRUE);
     SendMessageW(g_hItalBtn, WM_SETFONT, (WPARAM)g_hFontI, TRUE);
     SendMessageW(g_hUndBtn, WM_SETFONT, (WPARAM)g_hFontU, TRUE);
@@ -2975,6 +2991,8 @@ static void ui_font_refresh(void)
     SendMessageW(g_hTab, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
     SendMessageW(g_hFontCombo, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
     SendMessageW(g_hSizeCombo, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    toolbar_combo_fit(g_hFontCombo);
+    toolbar_combo_fit(g_hSizeCombo);
     if (GetObjectW(g_hUiFont, sizeof(LOGFONTW), &lf)) {
         int i;
         fb[0] = &g_hFontB; fb[1] = &g_hFontI; fb[2] = &g_hFontU; fb[3] = &g_hFontS;
