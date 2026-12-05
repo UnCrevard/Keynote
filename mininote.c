@@ -186,7 +186,7 @@ static void   menu_sep(HMENU m);
 static void   menu_popup(HMENU parent, HMENU sub, const WCHAR *txt);
 static void   fmt_sort_lines(void);
 static void   theme_apply(void);
-static void   menu_theme_apply(void);
+static void   menu_theme_apply(HWND h);
 static HMENU  build_menubar(void);
 static void   build_accel(void);
 
@@ -1940,37 +1940,37 @@ static void theme_apply(void)
         swt(g_hTree, g_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
         if (g_hFontCombo) {
             HWND ce;
-            swt(g_hFontCombo, g_dark ? L"DarkMode_Cf" : L"", NULL);
-            swt(g_hSizeCombo, g_dark ? L"DarkMode_Cf" : L"", NULL);
+            swt(g_hFontCombo, g_dark ? L"DarkMode_CFD" : L"", NULL);
+            swt(g_hSizeCombo, g_dark ? L"DarkMode_CFD" : L"", NULL);
             ce = GetWindow(g_hFontCombo, GW_CHILD);
-            if (ce) swt(ce, g_dark ? L"DarkMode_Cf" : L"", NULL);
+            if (ce) swt(ce, g_dark ? L"DarkMode_Explorer" : L"", NULL);
             ce = GetWindow(g_hSizeCombo, GW_CHILD);
-            if (ce) swt(ce, g_dark ? L"DarkMode_Cf" : L"", NULL);
+            if (ce) swt(ce, g_dark ? L"DarkMode_Explorer" : L"", NULL);
         }
     }
     set_edit_bg(g_defBk);
     tree_prefs_apply();
     if (g_hMain) InvalidateRect(g_hMain, NULL, TRUE);
     if (g_hTab) InvalidateRect(g_hTab, NULL, TRUE);
-    menu_theme_apply();
+    menu_theme_apply(g_hMain);
 }
 
 /* Fond des barres/menus : suit le theme via SetMenuInfo */
 
-static void menu_theme_apply(void)
+static void menu_theme_apply(HWND h)
 {
     MENUINFO mi;
     HMENU mb;
 
-    if (!g_hMain || !g_hbrMenu) return;
-    mb = GetMenu(g_hMain);
+    if (!h || !g_hbrMenu) return;
+    mb = GetMenu(h);
     if (!mb) return;
     memset(&mi, 0, sizeof(mi));
     mi.cbSize = sizeof(mi);
     mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
     mi.hbrBack = g_hbrMenu;
     SetMenuInfo(mb, &mi);
-    DrawMenuBar(g_hMain);
+    DrawMenuBar(h);
 }
 
 /* Onglets : dessin plat moderne + fond suit le theme */
@@ -2517,7 +2517,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (!g_hTab || !g_hTree || !g_hSplit || !g_hEdit) return -1;
 
         toolbar_create(h);
-        menu_theme_apply();
+        menu_theme_apply(h);
 
         SendMessageW(g_hTab, WM_SETFONT, (WPARAM)hf, TRUE);
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
