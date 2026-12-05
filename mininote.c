@@ -3017,6 +3017,7 @@ static void ui_font_refresh(void)
     SendMessageW(g_hAlignC, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
     SendMessageW(g_hAlignR, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
     tree_prefs_apply();
+    if (g_hMenuBar) InvalidateRect(g_hMenuBar, NULL, TRUE);
     InvalidateRect(g_hMain, NULL, TRUE);
 }
 
