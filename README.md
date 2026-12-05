@@ -7,6 +7,8 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 - **Arbre** : dans chaque carnet, les notes sont organisees en arborescence
   (notes et sous-notes, renommage en place avec F2, menu contextuel clic droit).
 - **Editeur RTF** (RichEdit) : gras, italique, souligne, couleurs, polices...
+- **Parametres** : couleur de fond, couleur du texte et police par defaut
+  appliquees aux nouvelles notes (persistees dans le registre).
 - **Fichier .knt** : tout le carnet (onglets + arbres + contenu RTF de chaque note)
   dans un seul fichier binaire.
 
