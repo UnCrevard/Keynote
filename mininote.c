@@ -240,7 +240,7 @@ static void mru_update_menu(void)
     const WCHAR *base;
 
     if (!g_hMruMenu) return;
-    while (DeleteMenuW(g_hMruMenu, 0, MF_BYPOSITION)) {}
+    while (DeleteMenu(g_hMruMenu, 0, MF_BYPOSITION)) {}
     if (g_nMru == 0) {
         AppendMenuW(g_hMruMenu, MF_STRING | MF_GRAYED, IDM_MRU_FIRST, L"(vide)");
         return;
