@@ -42,7 +42,7 @@
 #define MENUTIMER    1
 #define KNT_MAGIC   "KNT1"
 #define SET_MAGIC   "SET1"
-#define MRU_MAX     8
+#define MRU_MAX     20
 #define IDM_MRU_FIRST 300
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
