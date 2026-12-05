@@ -72,6 +72,8 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define IDP_BDEF    511
 #define IDP_AINDENT 512
 #define IDP_ALBL    513
+#define IDP_DARK    514
+#define IDP_DARKLBL 515
 #define FIND_CLASS  L"MiniNoteFind"
 #define IDF_FIND    520
 #define IDF_REPL    521
@@ -156,6 +158,7 @@ static WCHAR  g_mru[MRU_MAX][MAX_PATH];
 static int    g_nMru;
 static HMENU  g_hFileMenu;
 static BOOL   g_dark;
+static int    g_darkMode = -1;   /* -1 = suit le systeme, 0 = clair, 1 = sombre */
 static HBRUSH g_hbrMain;
 static UINT   g_autoNotes = 1, g_autoTree = 1;
 static COLORREF g_editBk = RGB(255, 255, 255);
@@ -1196,6 +1199,24 @@ static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             prefs_save();
             return 0;
         }
+        case IDP_DARK:
+        case IDP_DARKLBL: {
+            HWND cb = GetDlgItem(h, IDP_DARK);
+            BOOL on;
+            if (LOWORD(w) == IDP_DARKLBL) {
+                on = (IsDlgButtonChecked(h, IDP_DARK) != BST_CHECKED);
+                SendMessageW(cb, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+            } else {
+                on = (IsDlgButtonChecked(h, IDP_DARK) == BST_CHECKED);
+            }
+            g_darkMode = on ? 1 : 0;
+            if (on != g_dark) {
+                g_dark = on;
+                theme_apply();
+            }
+            prefs_save();
+            return 0;
+        }
         case IDOK:
         case IDCANCEL:
             g_hPrefs = NULL;
@@ -1266,6 +1287,16 @@ static void settings_open(void)
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
     prefs_ctl(g_hPrefs, L"BUTTON", L"Police de l'interface...",
         WS_TABSTOP | BS_OWNERDRAW, 24, 36, 200, 28, IDP_UIFONT);
+    c = prefs_ctl(g_hPrefs, L"BUTTON", L"",
+        WS_TABSTOP | BS_AUTOCHECKBOX, 234, 38, 20, 22, IDP_DARK);
+    SendMessageW(c, BM_SETCHECK,
+        (g_darkMode < 0 ? (int)g_dark : g_darkMode) ? BST_CHECKED : BST_UNCHECKED, 0);
+    {
+        FN_SETWINDOWTHEME swt = theme_set_window_theme();
+        if (swt && g_dark) swt(c, L"DarkMode_Explorer", NULL);
+    }
+    prefs_ctl(g_hPrefs, L"STATIC", L"Mode sombre",
+        SS_NOTIFY, 262, 40, 160, 20, IDP_DARKLBL);
 
     c = prefs_ctl(g_hPrefs, L"STATIC", L"Edition", 0, 14, 74, 200, 20, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
@@ -3015,6 +3046,7 @@ static COLORREF prefs_get_color(const WCHAR *sec, const WCHAR *name, COLORREF de
 
 static void prefs_save(void)
 {
+    prefs_put_uint(L"theme", L"DarkMode", g_darkMode < 0 ? 2 : (UINT)g_darkMode);
     prefs_put_uint(L"theme", L"AutoNotes", g_autoNotes);
     prefs_put_uint(L"theme", L"AutoTree", g_autoTree);
     prefs_put_color(L"notes", L"BkColor",    g_defBk);
@@ -3058,7 +3090,9 @@ static void prefs_load(void)
     g_treeEffects = 0;
     g_backupDir[0] = 0;
     g_autoIndent = TRUE;
-    g_dark = prefs_is_dark();
+    g_darkMode = (int)prefs_get_uint(L"theme", L"DarkMode", 2);
+    if (g_darkMode > 1) g_darkMode = -1;
+    g_dark = (g_darkMode >= 0) ? g_darkMode : prefs_is_dark();
     g_autoNotes = prefs_get_uint(L"theme", L"AutoNotes", 1);
     g_autoTree = prefs_get_uint(L"theme", L"AutoTree", 1);
     if (g_autoNotes) {
@@ -3531,7 +3565,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         break;
 
     case WM_SETTINGCHANGE:
-        if (l && lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet") == 0) {
+        if (g_darkMode < 0 && l &&
+            lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet") == 0) {
             BOOL dark = prefs_is_dark();
             if (dark != g_dark) {
                 g_dark = dark;
