@@ -3917,6 +3917,9 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             } else if (nm->code == NM_RCLICK) {
                 tree_context_menu();
                 return 0;
+            } else if (nm->code == NM_DBLCLK) {
+                note_rename();
+                return 1;
             } else if (nm->code == TVN_BEGINDRAG) {
                 NMTREEVIEWW *ntv = (NMTREEVIEWW *)l;
                 g_dragTree = TRUE;
