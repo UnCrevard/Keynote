@@ -1,0 +1,65 @@
+# MiniNote
+
+Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32** pur
+(aucune dependance externe). Inspire de l'ancien *KeyNote* :
+
+- **Onglets** : chaque onglet est un "carnet" independant.
+- **Arbre** : dans chaque carnet, les notes sont organisees en arborescence
+  (notes et sous-notes, renommage en place avec F2, menu contextuel clic droit).
+- **Editeur RTF** (RichEdit) : gras, italique, souligne, couleurs, polices...
+- **Fichier .knt** : tout le carnet (onglets + arbres + contenu RTF de chaque note)
+  dans un seul fichier binaire.
+
+## Compilation
+
+### MinGW (recommande)
+
+```sh
+x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
+    -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32
+```
+
+ou simplement `make` (le Makefile utilise le cross-compilateur MinGW par defaut ;
+ajustez `CC` pour un MinGW natif sous Windows).
+
+### MSVC (Visual Studio)
+
+Lancer `build-msvc.bat` depuis un *Developer Command Prompt*.
+
+## Raccourcis
+
+| Action                | Raccourci     |
+|-----------------------|---------------|
+| Nouvelle note         | Ctrl+N        |
+| Nouvelle sous-note    | Ctrl+Maj+N    |
+| Nouvel onglet         | Ctrl+T        |
+| Enregistrer           | Ctrl+S        |
+| Ouvrir                | Ctrl+O        |
+| Gras / Italique / Souligne | Ctrl+B / Ctrl+I / Ctrl+U |
+| Renommer une note     | F2            |
+| Supprimer une note    | Suppr         |
+| Renommer un onglet    | double-clic sur l'onglet |
+
+## Format .knt
+
+Binaire petit-boutiste :
+
+```
+"KNT1"                     magique (4 octets)
+u32                        nombre d'onglets
+par onglet :
+  u32 len + octets         nom de l'onglet (UTF-8, terminateur inclus)
+  u32                      nombre de notes (preordre)
+  par note :
+    u32                    index du parent dans l'ordre de serialisation
+                           (0xFFFFFFFF = racine de l'onglet)
+    u32 len + octets       titre (UTF-8, terminateur inclus)
+    u32                    1 si noeud deroule, 0 sinon
+    u32 len + octets       contenu RTF brut de la note
+```
+
+## Limitations connues
+
+- Pas de glisser-deposer dans l'arbre (a venir).
+- Pas de recherche globale.
+- Une seule fenetre / un seul document .knt a la fois.

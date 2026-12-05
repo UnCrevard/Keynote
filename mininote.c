@@ -1,0 +1,1372 @@
+/*
+ * MiniNote - prise de notes hierarchique pour Windows, en C / Win32.
+ * Inspire de KeyNote : onglets, chaque onglet contient un arbre de notes,
+ * chaque note est du RTF (couleurs, gras, italique, souligne, polices...).
+ *
+ * Format de fichier : .knt (binaire, cf. doc_save_to / doc_load_from).
+ *
+ * Compilation MinGW :
+ *   x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
+ *       -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32
+ * Compilation MSVC :
+ *   cl /O2 /W3 /DUNICODE /D_UNICODE mininote.c /link /SUBSYSTEM:WINDOWS ^
+ *       user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib
+ */
+
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#define WINVER       0x0601
+#define _WIN32_WINNT 0x0601
+
+#include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <richedit.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define APP_NAME    L"MiniNote"
+#define MAIN_CLASS  L"MiniNoteMainWnd"
+#define SPLIT_CLASS L"MiniNoteSplitter"
+#define PROMPT_CLASS L"MiniNotePrompt"
+#define KNT_MAGIC   "KNT1"
+#define NO_PARENT   0xFFFFFFFFu
+#define TAB_H       30
+#define SPLIT_W     5
+#define ID_EDIT     100
+#define FILE_FILTER L"Carnet de notes (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
+
+enum {
+    IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
+    IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL,
+    IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
+    IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
+    IDM_ABOUT
+};
+
+/* ------------------------------------------------------------------ */
+/* Structures                                                          */
+
+typedef struct NOTE {
+    struct NOTE *parent, *firstChild, *lastChild, *prev, *next;
+    WCHAR  *title;
+    BYTE   *rtf;            /* contenu RTF brut de la note            */
+    UINT    rtfLen;
+    BOOL    expanded;       /* etat d'expansion dans l'arbre          */
+    HTREEITEM hItem;
+} NOTE;
+
+typedef struct BOOK {
+    WCHAR *name;
+    NOTE   root;            /* sentinelle : root.firstChild = racines */
+    NOTE  *sel;
+} BOOK;
+
+typedef struct { BYTE *data; UINT len, cap; } RTFBUF;
+typedef struct { const BYTE *p; size_t len, pos; } INBUF;
+typedef struct { BYTE *p; size_t len, cap; } OUTBUF;
+
+/* ------------------------------------------------------------------ */
+/* Globals                                                             */
+
+static HINSTANCE g_hInst;
+static HWND   g_hMain, g_hTab, g_hTree, g_hEdit, g_hSplit, g_hPrompt;
+static HACCEL g_hAccel;
+static BOOK **g_books;
+static int    g_nBooks, g_curBook = -1;
+static NOTE  *g_curNote;
+static WCHAR  g_file[MAX_PATH];
+static BOOL   g_dirty, g_loading, g_treeLock, g_drag, g_promptOk;
+static int    g_treeWidth = 230;
+static UINT   g_noteCounter;
+static COLORREF g_custColors[16];
+static WCHAR  g_promptText[256];
+
+/* ------------------------------------------------------------------ */
+/* Prototypes                                                          */
+
+static void   layout(void);
+static BOOK  *cur_book(void);
+static void   note_capture(void);
+static void   note_show(NOTE *n);
+static void   tree_save_state(void);
+static void   tree_rebuild(void);
+static BOOL   confirm_discard(void);
+static BOOL   cmd_save(void);
+static BOOL   cmd_save_as(void);
+static void   tab_add(void);
+static void   tab_rename(void);
+static void   tab_delete(void);
+static void   note_add(BOOL asChild);
+static void   note_rename(void);
+static void   note_delete(void);
+static void   tree_context_menu(void);
+static void   fmt_toggle(DWORD mask, DWORD effect);
+static void   fmt_color(void);
+static void   fmt_font(void);
+static HMENU  build_menubar(void);
+static void   build_accel(void);
+
+/* ------------------------------------------------------------------ */
+/* Petites utilites                                                    */
+
+static void *xmalloc(size_t n)
+{
+    void *p = malloc(n ? n : 1);
+    if (!p) { MessageBoxW(NULL, L"Memoire insuffisante", APP_NAME, MB_ICONERROR); exit(1); }
+    return p;
+}
+
+static void *xrealloc(void *p, size_t n)
+{
+    void *q = realloc(p, n ? n : 1);
+    if (!q) { MessageBoxW(NULL, L"Memoire insuffisante", APP_NAME, MB_ICONERROR); exit(1); }
+    return q;
+}
+
+static WCHAR *xwcsdup(const WCHAR *s)
+{
+    size_t n = (wcslen(s) + 1) * sizeof(WCHAR);
+    WCHAR *d = xmalloc(n);
+    memcpy(d, s, n);
+    return d;
+}
+
+static WCHAR *utf8_to_wide(const BYTE *s, UINT slen)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)slen, NULL, 0);
+    WCHAR *w;
+    if (n < 0) n = 0;
+    w = xmalloc(((size_t)n + 1) * sizeof(WCHAR));
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)slen, w, n);
+    w[n] = 0;
+    return w;
+}
+
+static char *wide_to_utf8(const WCHAR *s, UINT *outLen)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char *b;
+    if (n < 1) n = 1;
+    b = xmalloc((size_t)n);
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, b, n, NULL, NULL);
+    *outLen = (UINT)n; /* inclut le terminateur */
+    return b;
+}
+
+static void update_title(void)
+{
+    WCHAR t[MAX_PATH + 64];
+    const WCHAR *fn = g_file[0] ? g_file : L"Sans titre.knt";
+    swprintf(t, MAX_PATH + 64, L"%s%s - %s", g_dirty ? L"*" : L"", APP_NAME, fn);
+    SetWindowTextW(g_hMain, t);
+}
+
+/* ------------------------------------------------------------------ */
+/* Notes : operations sur l'arbre en memoire                           */
+
+static NOTE *note_new(const WCHAR *title)
+{
+    NOTE *n = xmalloc(sizeof(NOTE));
+    memset(n, 0, sizeof(NOTE));
+    n->title = xwcsdup(title);
+    return n;
+}
+
+static void note_free(NOTE *n)
+{
+    NOTE *c = n->firstChild, *next;
+    while (c) { next = c->next; note_free(c); c = next; }
+    free(n->title);
+    free(n->rtf);
+    free(n);
+}
+
+static void note_link_child(NOTE *parent, NOTE *n)
+{
+    n->parent = parent;
+    n->prev = parent->lastChild;
+    if (parent->lastChild) parent->lastChild->next = n;
+    else parent->firstChild = n;
+    parent->lastChild = n;
+}
+
+static void note_unlink(NOTE *n)
+{
+    NOTE *p = n->parent;
+    if (n->prev) n->prev->next = n->next; else if (p) p->firstChild = n->next;
+    if (n->next) n->next->prev = n->prev; else if (p) p->lastChild = n->prev;
+    n->parent = n->prev = n->next = NULL;
+}
+
+static int note_count(const NOTE *n)
+{
+    int c = 0;
+    for (n = n->firstChild; n; n = n->next) c += 1 + note_count(n);
+    return c;
+}
+
+static BOOL note_in_subtree(const NOTE *n, const NOTE *cand)
+{
+    while (cand) { if (cand == n) return TRUE; cand = cand->parent; }
+    return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Carnets (onglets)                                                   */
+
+static BOOK *book_new(const WCHAR *name)
+{
+    BOOK *b = xmalloc(sizeof(BOOK));
+    memset(b, 0, sizeof(BOOK));
+    b->name = xwcsdup(name);
+    return b;
+}
+
+static void book_free(BOOK *b)
+{
+    NOTE *c = b->root.firstChild, *next;
+    while (c) { next = c->next; note_free(c); c = next; }
+    free(b->name);
+    free(b);
+}
+
+static BOOK *cur_book(void)
+{
+    return (g_curBook >= 0 && g_curBook < g_nBooks) ? g_books[g_curBook] : NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Flux RTF (stream in / out du RichEdit)                              */
+
+static DWORD CALLBACK stream_out_cb(DWORD_PTR cookie, LPBYTE p, LONG cb, LONG *pcb)
+{
+    RTFBUF *b = (RTFBUF *)cookie;
+    if (cb > 0) {
+        if (b->len + (UINT)cb > b->cap) {
+            b->cap = (b->len + (UINT)cb) * 2 + 4096;
+            b->data = xrealloc(b->data, b->cap);
+        }
+        memcpy(b->data + b->len, p, (size_t)cb);
+        b->len += (UINT)cb;
+    }
+    *pcb = cb;
+    return 0;
+}
+
+static DWORD CALLBACK stream_in_cb(DWORD_PTR cookie, LPBYTE p, LONG cb, LONG *pcb)
+{
+    INBUF *b = (INBUF *)cookie;
+    LONG n = (cb < (LONG)(b->len - b->pos)) ? cb : (LONG)(b->len - b->pos);
+    if (n > 0) { memcpy(p, b->p + b->pos, (size_t)n); b->pos += (size_t)n; }
+    *pcb = n;
+    return 0;
+}
+
+/* Sauvegarde le contenu de l'editeur dans la note courante. */
+static void note_capture(void)
+{
+    RTFBUF b;
+    EDITSTREAM es;
+    if (!g_curNote || g_loading) return;
+    memset(&b, 0, sizeof(b));
+    memset(&es, 0, sizeof(es));
+    es.dwCookie = (DWORD_PTR)&b;
+    es.pfnCallback = stream_out_cb;
+    SendMessageW(g_hEdit, EM_STREAMOUT, SF_RTF, (LPARAM)&es);
+    free(g_curNote->rtf);
+    g_curNote->rtf = b.data;
+    g_curNote->rtfLen = b.data ? b.len : 0;
+}
+
+/* Affiche une note dans l'editeur. */
+static void note_show(NOTE *n)
+{
+    if (n == g_curNote) return;
+    note_capture();
+    g_curNote = n;
+    g_loading = TRUE;
+    if (n && n->rtf && n->rtfLen) {
+        INBUF in;
+        EDITSTREAM es;
+        in.p = n->rtf; in.len = n->rtfLen; in.pos = 0;
+        memset(&es, 0, sizeof(es));
+        es.dwCookie = (DWORD_PTR)&in;
+        es.pfnCallback = stream_in_cb;
+        SendMessageW(g_hEdit, EM_STREAMIN, SF_RTF, (LPARAM)&es);
+    } else {
+        SetWindowTextW(g_hEdit, L"");
+    }
+    g_loading = FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* TreeView : (re)construction depuis le carnet courant                */
+
+static void tree_insert(NOTE *n, HTREEITEM hParent)
+{
+    TVINSERTSTRUCTW tv;
+    NOTE *c;
+    memset(&tv, 0, sizeof(tv));
+    tv.hParent = hParent;
+    tv.hInsertAfter = TVI_LAST;
+    tv.itemex.mask = TVIF_TEXT | TVIF_PARAM | TVIF_STATE;
+    tv.itemex.pszText = n->title;
+    tv.itemex.lParam = (LPARAM)n;
+    tv.itemex.state = n->expanded ? TVIS_EXPANDED : 0;
+    tv.itemex.stateMask = TVIS_EXPANDED;
+    n->hItem = TreeView_InsertItem(g_hTree, &tv);
+    for (c = n->firstChild; c; c = c->next) tree_insert(c, n->hItem);
+}
+
+static void tree_save_state_rec(NOTE *n)
+{
+    for (; n; n = n->next) {
+        if (n->hItem)
+            n->expanded = (TreeView_GetItemState(g_hTree, n->hItem, TVIS_EXPANDED) & TVIS_EXPANDED) != 0;
+        tree_save_state_rec(n->firstChild);
+    }
+}
+
+static void tree_save_state(void)
+{
+    BOOK *b = cur_book();
+    HTREEITEM hSel;
+    TVITEMW ti;
+    if (!b) return;
+    tree_save_state_rec(b->root.firstChild);
+    hSel = TreeView_GetSelection(g_hTree);
+    if (hSel) {
+        memset(&ti, 0, sizeof(ti));
+        ti.mask = TVIF_PARAM | TVIF_HANDLE;
+        ti.hItem = hSel;
+        if (TreeView_GetItem(g_hTree, &ti) && ti.lParam)
+            b->sel = (NOTE *)ti.lParam;
+    }
+}
+
+static void tree_rebuild(void)
+{
+    BOOK *b = cur_book();
+    HTREEITEM hSel = NULL;
+
+    note_capture();               /* fige le contenu de la note affichee */
+    g_treeLock = TRUE;
+    g_curNote = NULL;
+    TreeView_DeleteAllItems(g_hTree);
+    if (b) {
+        NOTE *n;
+        for (n = b->root.firstChild; n; n = n->next) tree_insert(n, TVI_ROOT);
+        hSel = b->sel ? b->sel->hItem : (b->root.firstChild ? b->root.firstChild->hItem : NULL);
+    }
+    g_treeLock = FALSE;
+
+    if (hSel)
+        TreeView_SelectItem(g_hTree, hSel);   /* declenche TVN_SELCHANGED -> note_show */
+    else
+        note_show(NULL);                      /* aucune note : editeur vide */
+}
+
+/* ------------------------------------------------------------------ */
+/* Buffers de serialisation                                            */
+
+static void ob_put(OUTBUF *ob, const void *data, size_t n)
+{
+    if (n == 0) return;
+    if (ob->len + n > ob->cap) {
+        ob->cap = (ob->len + n) * 2 + 4096;
+        ob->p = xrealloc(ob->p, ob->cap);
+    }
+    memcpy(ob->p + ob->len, data, n);
+    ob->len += n;
+}
+
+static void ob_u32(OUTBUF *ob, UINT v)
+{
+    BYTE b[4];
+    b[0] = (BYTE)(v & 0xFF);           b[1] = (BYTE)((v >> 8) & 0xFF);
+    b[2] = (BYTE)((v >> 16) & 0xFF);   b[3] = (BYTE)((v >> 24) & 0xFF);
+    ob_put(ob, b, 4);
+}
+
+static int in_u32(INBUF *in, UINT *v)
+{
+    if (in->len - in->pos < 4) return 0;
+    *v = (UINT)in->p[in->pos] | ((UINT)in->p[in->pos + 1] << 8)
+       | ((UINT)in->p[in->pos + 2] << 16) | ((UINT)in->p[in->pos + 3] << 24);
+    in->pos += 4;
+    return 1;
+}
+
+static int in_bytes(INBUF *in, const BYTE **p, UINT n)
+{
+    if ((size_t)n > in->len - in->pos) return 0;
+    *p = in->p + in->pos;
+    in->pos += n;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Document : nouveau / sauvegarde / chargement                        */
+
+static void tabs_rebuild(void)
+{
+    int i;
+    TabCtrl_DeleteAllItems(g_hTab);
+    for (i = 0; i < g_nBooks; i++) {
+        TCITEMW ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.mask = TCIF_TEXT;
+        ti.pszText = g_books[i]->name;
+        TabCtrl_InsertItem(g_hTab, i, &ti);
+    }
+    if (g_nBooks > 0) TabCtrl_SetCurSel(g_hTab, g_curBook);
+}
+
+static void doc_clear(void)
+{
+    int i;
+    for (i = 0; i < g_nBooks; i++) book_free(g_books[i]);
+    free(g_books);
+    g_books = NULL;
+    g_nBooks = 0;
+    g_curBook = -1;
+    g_curNote = NULL;
+    g_dirty = FALSE;
+}
+
+static void doc_new(void)
+{
+    BOOK *b;
+    NOTE *n;
+    WCHAR t[64];
+
+    doc_clear();
+    b = book_new(L"Section 1");
+    g_books = xmalloc(sizeof(BOOK *));
+    g_books[0] = b;
+    g_nBooks = 1;
+    g_curBook = 0;
+
+    swprintf(t, 64, L"Note %u", ++g_noteCounter);
+    n = note_new(t);
+    note_link_child(&b->root, n);
+    b->sel = n;
+
+    g_file[0] = 0;
+    tabs_rebuild();
+    tree_rebuild();
+    update_title();
+}
+
+static void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
+{
+    UINT idx = (*ctr)++;
+    UINT utfLen;
+    char *utf;
+    NOTE *c;
+
+    ob_u32(ob, parentIdx);
+
+    utf = wide_to_utf8(n->title, &utfLen);
+    ob_u32(ob, utfLen);
+    ob_put(ob, utf, utfLen);
+    free(utf);
+
+    ob_u32(ob, n->expanded ? 1u : 0u);
+    ob_u32(ob, n->rtfLen);
+    ob_put(ob, n->rtf, n->rtfLen);
+
+    for (c = n->firstChild; c; c = c->next) ser_note(ob, c, idx, ctr);
+}
+
+static BOOL doc_save_to(const WCHAR *path)
+{
+    OUTBUF ob;
+    FILE *f;
+    int i;
+    BOOL ok;
+
+    note_capture();
+    if (g_curBook >= 0) tree_save_state();
+
+    memset(&ob, 0, sizeof(ob));
+    ob_put(&ob, KNT_MAGIC, 4);
+    ob_u32(&ob, (UINT)g_nBooks);
+
+    for (i = 0; i < g_nBooks; i++) {
+        BOOK *b = g_books[i];
+        UINT ctr = 0, cnt, utfLen;
+        char *utf;
+        NOTE *n;
+
+        utf = wide_to_utf8(b->name, &utfLen);
+        ob_u32(&ob, utfLen);
+        ob_put(&ob, utf, utfLen);
+        free(utf);
+
+        cnt = (UINT)note_count(&b->root);
+        ob_u32(&ob, cnt);
+        for (n = b->root.firstChild; n; n = n->next) ser_note(&ob, n, NO_PARENT, &ctr);
+    }
+
+    f = _wfopen(path, L"wb");
+    if (!f) {
+        free(ob.p);
+        MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier en ecriture.", APP_NAME, MB_ICONERROR);
+        return FALSE;
+    }
+    ok = fwrite(ob.p, 1, ob.len, f) == ob.len;
+    ok = (fclose(f) == 0) && ok;
+    free(ob.p);
+    if (!ok) {
+        MessageBoxW(g_hMain, L"Erreur d'ecriture sur le disque.", APP_NAME, MB_ICONERROR);
+        return FALSE;
+    }
+    wcsncpy(g_file, path, MAX_PATH - 1);
+    g_file[MAX_PATH - 1] = 0;
+    g_dirty = FALSE;
+    update_title();
+    return TRUE;
+}
+
+static BOOL doc_load_from(const WCHAR *path)
+{
+    FILE *f = _wfopen(path, L"rb");
+    long sz;
+    BYTE *data = NULL;
+    INBUF in;
+    UINT nBooks = 0, i;
+    BOOK **books = NULL;
+    int nbooks = 0, ok = 1;
+
+    if (!f) {
+        MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier.", APP_NAME, MB_ICONERROR);
+        return FALSE;
+    }
+    fseek(f, 0, SEEK_END);
+    sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 8 || sz > 0x40000000L) { fclose(f); goto bad; }
+    data = xmalloc((size_t)sz);
+    if (fread(data, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); goto bad; }
+    fclose(f);
+
+    in.p = data; in.len = (size_t)sz; in.pos = 0;
+    if (in.len < 8 || memcmp(in.p, KNT_MAGIC, 4) != 0) goto bad;
+    in.pos = 4;
+    if (!in_u32(&in, &nBooks) || nBooks == 0 || nBooks > 4096) goto bad;
+
+    books = xmalloc(sizeof(BOOK *) * nBooks);
+    for (i = 0; i < nBooks && ok; i++) {
+        UINT utfLen, noteCount, j;
+        const BYTE *p;
+        WCHAR *name;
+        BOOK *b;
+
+        if (!in_u32(&in, &utfLen) || !in_bytes(&in, &p, utfLen)) { ok = 0; break; }
+        name = utf8_to_wide(p, utfLen);
+        b = book_new(name);
+        free(name);
+        books[nbooks++] = b;
+
+        if (!in_u32(&in, &noteCount) || noteCount > 0x1000000u) { ok = 0; break; }
+        {
+            NOTE **arr = xmalloc(sizeof(NOTE *) * (noteCount ? noteCount : 1));
+            for (j = 0; j < noteCount && ok; j++) {
+                UINT parentIdx = NO_PARENT, flags = 0, rtfLen = 0;
+                const BYTE *rtf = NULL;
+                WCHAR *title;
+                NOTE *n;
+
+                if (!in_u32(&in, &parentIdx)) ok = 0;
+                else if (parentIdx != NO_PARENT && parentIdx >= j) ok = 0;
+                else if (!in_u32(&in, &utfLen) || !in_bytes(&in, &p, utfLen)) ok = 0;
+
+                if (!ok) break;
+
+                title = utf8_to_wide(p, utfLen);
+                n = note_new(title);
+                free(title);
+                arr[j] = n;
+
+                if (!in_u32(&in, &flags)) ok = 0;
+                else {
+                    n->expanded = flags ? TRUE : FALSE;
+                    if (!in_u32(&in, &rtfLen) || !in_bytes(&in, &rtf, rtfLen)) ok = 0;
+                    else if (rtfLen) {
+                        n->rtf = xmalloc(rtfLen);
+                        memcpy(n->rtf, rtf, rtfLen);
+                        n->rtfLen = rtfLen;
+                    }
+                }
+
+                if (ok) {
+                    if (parentIdx == NO_PARENT) note_link_child(&b->root, n);
+                    else note_link_child(arr[parentIdx], n);
+                } else {
+                    note_free(n);
+                }
+            }
+            free(arr);
+        }
+        if (!ok) {
+            NOTE *c = b->root.firstChild, *next;
+            while (c) { next = c->next; note_free(c); c = next; }
+            b->root.firstChild = b->root.lastChild = NULL;
+        }
+    }
+
+    free(data);
+    if (!ok) {
+        for (i = 0; i < (UINT)nbooks; i++) book_free(books[i]);
+        free(books);
+        MessageBoxW(g_hMain, L"Fichier invalide ou corrompu.", APP_NAME, MB_ICONERROR);
+        return FALSE;
+    }
+
+    doc_clear();
+    g_books = books;
+    g_nBooks = (int)nbooks;
+    g_curBook = 0;
+    g_dirty = FALSE;
+    wcsncpy(g_file, path, MAX_PATH - 1);
+    g_file[MAX_PATH - 1] = 0;
+
+    tabs_rebuild();
+    tree_rebuild();
+    update_title();
+    return TRUE;
+
+bad:
+    free(data);
+    MessageBoxW(g_hMain, L"Fichier invalide ou corrompu.", APP_NAME, MB_ICONERROR);
+    return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Boite de saisie modale (renommer un onglet)                         */
+
+/* Renvoie le texte saisi (buffer statique) ou NULL si annule. */
+static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label, const WCHAR *def)
+{
+    static BOOL registered = FALSE;
+    RECT rc;
+    HFONT hf = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HWND ctl;
+    MSG msg;
+
+    g_promptText[0] = 0;
+    g_promptOk = FALSE;
+
+    if (!registered) {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = g_hInst;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = PROMPT_CLASS;
+        RegisterClassW(&wc);
+        registered = TRUE;
+    }
+
+    rc.left = 0; rc.top = 0; rc.right = 360; rc.bottom = 120;
+    AdjustWindowRectEx(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
+
+    g_hPrompt = CreateWindowExW(0, PROMPT_CLASS, caption,
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+        owner, NULL, g_hInst, NULL);
+    if (!g_hPrompt) return NULL;
+
+    ctl = CreateWindowExW(0, L"STATIC", label, WS_CHILD | WS_VISIBLE,
+        12, 12, 320, 20, g_hPrompt, NULL, g_hInst, NULL);
+    SendMessageW(ctl, WM_SETFONT, (WPARAM)hf, TRUE);
+
+    ctl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", def,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+        12, 36, 320, 24, g_hPrompt, (HMENU)(INT_PTR)ID_EDIT, g_hInst, NULL);
+    SendMessageW(ctl, WM_SETFONT, (WPARAM)hf, TRUE);
+    SetFocus(ctl);
+    SendMessageW(ctl, EM_SETSEL, 0, -1);
+
+    ctl = CreateWindowExW(0, L"BUTTON", L"OK",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+        148, 74, 88, 28, g_hPrompt, (HMENU)(INT_PTR)IDOK, g_hInst, NULL);
+    SendMessageW(ctl, WM_SETFONT, (WPARAM)hf, TRUE);
+
+    ctl = CreateWindowExW(0, L"BUTTON", L"Annuler",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        244, 74, 88, 28, g_hPrompt, (HMENU)(INT_PTR)IDCANCEL, g_hInst, NULL);
+    SendMessageW(ctl, WM_SETFONT, (WPARAM)hf, TRUE);
+
+    EnableWindow(owner, FALSE);
+    ShowWindow(g_hPrompt, SW_SHOW);
+
+    while (g_hPrompt && GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(g_hPrompt, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(owner, TRUE);
+    SetActiveWindow(owner);
+    return g_promptOk ? g_promptText : NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Menus, accelerateurs                                                */
+
+static HMENU build_menubar(void)
+{
+    HMENU mb = CreateMenu();
+    HMENU m;
+
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_NEWDOC,  L"&Nouveau");
+    AppendMenuW(m, MF_STRING, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
+    AppendMenuW(m, MF_STRING, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
+    AppendMenuW(m, MF_STRING, IDM_SAVEAS,  L"Enregistrer &sous...");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_EXIT,    L"&Quitter");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Fichier");
+
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");
+    AppendMenuW(m, MF_STRING, IDM_TAB_REN, L"&Renommer l'onglet...");
+    AppendMenuW(m, MF_STRING, IDM_TAB_DEL, L"&Supprimer l'onglet");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Onglets");
+
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_NOTE_NEW, L"Nouvelle &note\tCtrl+N");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_SUB, L"Nouvelle &sous-note\tCtrl+Maj+N");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_REN, L"&Renommer\tF2");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_DEL, L"&Supprimer\tSuppr");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Notes");
+
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_FMT_BOLD,  L"&Gras\tCtrl+B");
+    AppendMenuW(m, MF_STRING, IDM_FMT_ITAL,  L"&Italique\tCtrl+I");
+    AppendMenuW(m, MF_STRING, IDM_FMT_UND,   L"&Souligne\tCtrl+U");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_FMT_COLOR, L"&Couleur...");
+    AppendMenuW(m, MF_STRING, IDM_FMT_FONT,  L"&Police...");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Fo&rmat");
+
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_ABOUT, L"&A propos de MiniNote...");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&?");
+
+    return mb;
+}
+
+static void build_accel(void)
+{
+    static ACCEL acc[] = {
+        { FVIRTKEY | FCONTROL,        'N',       IDM_NOTE_NEW },
+        { FVIRTKEY | FCONTROL | FSHIFT, 'N',     IDM_NOTE_SUB },
+        { FVIRTKEY | FCONTROL,        'T',       IDM_TAB_NEW },
+        { FVIRTKEY | FCONTROL,        'S',       IDM_SAVE },
+        { FVIRTKEY | FCONTROL,        'O',       IDM_OPEN },
+        { FVIRTKEY | FCONTROL,        'B',       IDM_FMT_BOLD },
+        { FVIRTKEY | FCONTROL,        'I',       IDM_FMT_ITAL },
+        { FVIRTKEY | FCONTROL,        'U',       IDM_FMT_UND },
+        { FVIRTKEY,                   VK_F2,     IDM_NOTE_REN },
+        { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
+    };
+    g_hAccel = CreateAcceleratorTableW(acc, sizeof(acc) / sizeof(acc[0]));
+}
+
+/* ------------------------------------------------------------------ */
+/* Fichiers (dialogues)                                                */
+
+static BOOL confirm_discard(void)
+{
+    if (!g_dirty) return TRUE;
+    switch (MessageBoxW(g_hMain,
+        L"Le document a ete modifie.\nEnregistrer les modifications ?",
+        APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION)) {
+    case IDYES: return cmd_save();
+    case IDNO:  return TRUE;
+    default:    return FALSE;
+    }
+}
+
+static BOOL cmd_save_as(void)
+{
+    OPENFILENAMEW ofn;
+    WCHAR buf[MAX_PATH];
+
+    buf[0] = 0;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hMain;
+    ofn.lpstrFilter = FILE_FILTER;
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"knt";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    if (!GetSaveFileNameW(&ofn)) return FALSE;
+    return doc_save_to(buf);
+}
+
+static BOOL cmd_save(void)
+{
+    if (!g_file[0]) return cmd_save_as();
+    return doc_save_to(g_file);
+}
+
+static void cmd_open(void)
+{
+    OPENFILENAMEW ofn;
+    WCHAR buf[MAX_PATH];
+
+    if (!confirm_discard()) return;
+    buf[0] = 0;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hMain;
+    ofn.lpstrFilter = FILE_FILTER;
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    if (GetOpenFileNameW(&ofn)) doc_load_from(buf);
+}
+
+/* ------------------------------------------------------------------ */
+/* Commandes : onglets                                                 */
+
+static void tab_add(void)
+{
+    BOOK *b;
+    WCHAR name[64];
+    TCITEMW ti;
+    int i = g_nBooks;
+
+    tree_save_state();
+    swprintf(name, 64, L"Section %d", i + 1);
+    b = book_new(name);
+    g_books = xrealloc(g_books, sizeof(BOOK *) * (size_t)(g_nBooks + 1));
+    g_books[i] = b;
+    g_nBooks++;
+    g_curBook = i;
+
+    memset(&ti, 0, sizeof(ti));
+    ti.mask = TCIF_TEXT;
+    ti.pszText = b->name;
+    TabCtrl_InsertItem(g_hTab, i, &ti);
+    TabCtrl_SetCurSel(g_hTab, i);
+    tree_rebuild();
+    g_dirty = TRUE;
+    update_title();
+}
+
+static void tab_rename(void)
+{
+    BOOK *b = cur_book();
+    const WCHAR *s;
+    TCITEMW ti;
+    if (!b) return;
+    s = prompt(g_hMain, L"Renommer l'onglet", L"Nom de l'onglet :", b->name);
+    if (!s || !s[0]) return;
+    free(b->name);
+    b->name = xwcsdup(s);
+    memset(&ti, 0, sizeof(ti));
+    ti.mask = TCIF_TEXT;
+    ti.pszText = b->name;
+    TabCtrl_SetItem(g_hTab, g_curBook, &ti);
+    g_dirty = TRUE;
+}
+
+static void tab_delete(void)
+{
+    BOOK *b = cur_book();
+    int i;
+    if (!b) return;
+    if (g_nBooks <= 1) {
+        MessageBoxW(g_hMain, L"Un carnet doit contenir au moins un onglet.", APP_NAME, MB_ICONINFORMATION);
+        return;
+    }
+    if (MessageBoxW(g_hMain, L"Supprimer cet onglet et toutes ses notes ?",
+        APP_NAME, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+
+    i = g_curBook;
+    TabCtrl_DeleteItem(g_hTab, i);
+    book_free(b);
+    memmove(&g_books[i], &g_books[i + 1], sizeof(BOOK *) * (size_t)(g_nBooks - i - 1));
+    g_nBooks--;
+    g_curNote = NULL;
+    if (g_curBook >= g_nBooks) g_curBook = g_nBooks - 1;
+    TabCtrl_SetCurSel(g_hTab, g_curBook);
+    tree_rebuild();
+    g_dirty = TRUE;
+    update_title();
+}
+
+/* ------------------------------------------------------------------ */
+/* Commandes : notes                                                   */
+
+static void note_add(BOOL asChild)
+{
+    BOOK *b = cur_book();
+    NOTE *sel, *parent, *n, *p;
+    WCHAR title[64];
+
+    if (!b) return;
+    tree_save_state();
+    sel = g_curNote;
+    parent = &b->root;
+    if (sel) parent = asChild ? sel : sel->parent;
+
+    swprintf(title, 64, L"Note %u", ++g_noteCounter);
+    n = note_new(title);
+    note_link_child(parent, n);
+
+    for (p = n->parent; p != &b->root; p = p->parent) p->expanded = TRUE;
+    n->expanded = TRUE;
+
+    b->sel = n;
+    tree_rebuild();
+    SetFocus(g_hTree);
+    g_dirty = TRUE;
+    update_title();
+}
+
+static void note_rename(void)
+{
+    NOTE *n = g_curNote;
+    if (n && n->hItem) {
+        SetFocus(g_hTree);
+        TreeView_EditLabel(g_hTree, n->hItem);
+    }
+}
+
+static void note_delete(void)
+{
+    BOOK *b = cur_book();
+    NOTE *n = g_curNote;
+    HTREEITEM h;
+
+    if (!b || !n) return;
+    if (MessageBoxW(g_hMain, L"Supprimer cette note et toutes ses sous-notes ?",
+        APP_NAME, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+
+    if (b->sel && note_in_subtree(n, b->sel)) b->sel = NULL;
+    g_curNote = NULL;
+
+    note_unlink(n);
+    g_treeLock = TRUE;
+    TreeView_DeleteItem(g_hTree, n->hItem);
+    g_treeLock = FALSE;
+    note_free(n);
+
+    h = TreeView_GetSelection(g_hTree);
+    if (!h) h = TreeView_GetRoot(g_hTree);
+    if (h) TreeView_SelectItem(g_hTree, h);
+    else note_show(NULL);
+
+    g_dirty = TRUE;
+    update_title();
+}
+
+static void tree_context_menu(void)
+{
+    HMENU m = CreatePopupMenu();
+    POINT pt;
+    TVHITTESTINFO ht;
+
+    GetCursorPos(&pt);
+    memset(&ht, 0, sizeof(ht));
+    ht.pt = pt;
+    ScreenToClient(g_hTree, &ht.pt);
+    if (TreeView_HitTest(g_hTree, &ht) && ht.hItem && (ht.flags & TVHT_ONITEM))
+        TreeView_SelectItem(g_hTree, ht.hItem);
+
+    AppendMenuW(m, MF_STRING, IDM_NOTE_NEW, L"Nouvelle note");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_SUB, L"Nouvelle sous-note");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_NOTE_REN, L"Renommer");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_DEL, L"Supprimer");
+    TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hMain, NULL);
+    DestroyMenu(m);
+}
+
+/* ------------------------------------------------------------------ */
+/* Format (RTF)                                                        */
+
+static void fmt_get(CHARFORMAT2W *cf)
+{
+    memset(cf, 0, sizeof(*cf));
+    cf->cbSize = sizeof(*cf);
+    SendMessageW(g_hEdit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)cf);
+}
+
+static void fmt_toggle(DWORD mask, DWORD effect)
+{
+    CHARFORMAT2W cf;
+    fmt_get(&cf);
+    cf.dwMask |= mask;
+    if (cf.dwEffects & effect) cf.dwEffects &= ~effect;
+    else cf.dwEffects |= effect;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    g_dirty = TRUE;
+}
+
+static void fmt_color(void)
+{
+    CHOOSECOLORW cc;
+    CHARFORMAT2W cf;
+
+    fmt_get(&cf);
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g_hMain;
+    cc.rgbResult = (cf.dwEffects & CFE_AUTOCOLOR) ? RGB(0, 0, 0) : cf.crTextColor;
+    cc.lpCustColors = g_custColors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR;
+    cf.crTextColor = cc.rgbResult;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    g_dirty = TRUE;
+}
+
+static void fmt_font(void)
+{
+    CHARFORMAT2W cf, out;
+    LOGFONTW lf;
+    CHOOSEFONTW chf;
+    HDC hdc;
+    int dpi;
+
+    if (!g_hEdit) return;
+    hdc = GetDC(NULL);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    ReleaseDC(NULL, hdc);
+
+    fmt_get(&cf);
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = cf.yHeight ? -MulDiv(cf.yHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+    lf.lfWeight = (cf.dwEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+    lf.lfItalic = (cf.dwEffects & CFE_ITALIC) ? TRUE : FALSE;
+    lf.lfUnderline = (cf.dwEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+    lf.lfStrikeOut = (cf.dwEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+    lf.lfCharSet = cf.bCharSet;
+    if (cf.szFaceName[0]) lstrcpynW(lf.lfFaceName, cf.szFaceName, LF_FACESIZE);
+
+    memset(&chf, 0, sizeof(chf));
+    chf.lStructSize = sizeof(chf);
+    chf.hwndOwner = g_hMain;
+    chf.lpLogFont = &lf;
+    chf.iPointSize = cf.yHeight ? cf.yHeight / 2 : 110;
+    chf.Flags = CF_SCREENFONTS | CF_EFFECTS | CF_INITTOLOGFONTSTRUCT | CF_SCALABLEONLY;
+    chf.rgbColors = (cf.dwEffects & CFE_AUTOCOLOR) ? RGB(0, 0, 0) : cf.crTextColor;
+    if (!ChooseFontW(&chf)) return;
+
+    memset(&out, 0, sizeof(out));
+    out.cbSize = sizeof(out);
+    out.dwMask = CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE |
+                 CFM_STRIKEOUT | CFM_COLOR | CFM_CHARSET;
+    lstrcpynW(out.szFaceName, lf.lfFaceName, LF_FACESIZE);
+    out.bCharSet = lf.lfCharSet;
+    out.bPitchAndFamily = lf.lfPitchAndFamily;
+    out.yHeight = MulDiv(-lf.lfHeight, 1440, dpi);
+    if (out.yHeight <= 0) out.yHeight = 220;
+    out.dwEffects = 0;
+    if (lf.lfWeight >= FW_BOLD) out.dwEffects |= CFE_BOLD;
+    if (lf.lfItalic) out.dwEffects |= CFE_ITALIC;
+    if (lf.lfUnderline) out.dwEffects |= CFE_UNDERLINE;
+    if (lf.lfStrikeOut) out.dwEffects |= CFE_STRIKEOUT;
+    out.crTextColor = chf.rgbColors;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&out);
+    g_dirty = TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Mise en page                                                        */
+
+static void layout(void)
+{
+    RECT rc;
+    int y, h, tw, ew;
+    if (!g_hMain || !g_hTab) return;
+    GetClientRect(g_hMain, &rc);
+    MoveWindow(g_hTab, 0, 0, rc.right, TAB_H, TRUE);
+    y = TAB_H;
+    h = rc.bottom - y;
+    if (h < 0) h = 0;
+    tw = g_treeWidth;
+    if (tw < 60) tw = 60;
+    if (tw > rc.right - 120 - SPLIT_W) tw = rc.right - 120 - SPLIT_W;
+    if (tw < 0) tw = 0;
+    g_treeWidth = tw;
+    ew = rc.right - tw - SPLIT_W;
+    if (ew < 0) ew = 0;
+    MoveWindow(g_hTree, 0, y, tw, h, TRUE);
+    MoveWindow(g_hSplit, tw, y, SPLIT_W, h, TRUE);
+    MoveWindow(g_hEdit, tw + SPLIT_W, y, ew, h, TRUE);
+}
+
+static LRESULT CALLBACK split_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_LBUTTONDOWN:
+        SetCapture(h);
+        g_drag = TRUE;
+        return 0;
+    case WM_MOUSEMOVE:
+        if (g_drag) {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(g_hMain, &pt);
+            g_treeWidth = pt.x;
+            layout();
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (g_drag) { g_drag = FALSE; ReleaseCapture(); }
+        return 0;
+    case WM_SETCURSOR:
+        SetCursor(LoadCursorW(NULL, IDC_SIZEWE));
+        return TRUE;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
+/* ------------------------------------------------------------------ */
+/* Fenetre principale                                                  */
+
+static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_CREATE: {
+        HFONT hf = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        RECT rc;
+        LPCWSTR richCls = L"RICHEDIT50W";
+        GetClientRect(h, &rc);
+
+        g_hTab = CreateWindowExW(0, WC_TABCONTROLW, NULL,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+            0, 0, rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
+
+        g_hTree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, NULL,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TVS_HASLINES | TVS_LINESATROOT |
+            TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_EDITLABELS,
+            0, TAB_H, g_treeWidth, rc.bottom - TAB_H,
+            h, (HMENU)(INT_PTR)2, g_hInst, NULL);
+
+        g_hSplit = CreateWindowExW(0, SPLIT_CLASS, NULL,
+            WS_CHILD | WS_VISIBLE,
+            g_treeWidth, TAB_H, SPLIT_W, rc.bottom - TAB_H,
+            h, NULL, g_hInst, NULL);
+
+        if (!LoadLibraryW(L"Msftedit.dll")) {
+            LoadLibraryW(L"Riched20.dll");
+            richCls = L"RichEdit20W";
+        }
+        g_hEdit = CreateWindowExW(WS_EX_CLIENTEDGE, richCls, NULL,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL |
+            ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
+            g_treeWidth + SPLIT_W, TAB_H,
+            (rc.right > g_treeWidth + SPLIT_W) ? rc.right - g_treeWidth - SPLIT_W : 0,
+            rc.bottom - TAB_H,
+            h, (HMENU)(INT_PTR)3, g_hInst, NULL);
+
+        if (!g_hTab || !g_hTree || !g_hSplit || !g_hEdit) return -1;
+
+        SendMessageW(g_hTab, WM_SETFONT, (WPARAM)hf, TRUE);
+        SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
+        SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE);
+        SendMessageW(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
+        SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+        return 0;
+    }
+
+    case WM_SIZE:
+        layout();
+        return 0;
+
+    case WM_SETFOCUS:
+        SetFocus(g_hEdit);
+        return 0;
+
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO *)l)->ptMinTrackSize.x = 480;
+        ((MINMAXINFO *)l)->ptMinTrackSize.y = 320;
+        return 0;
+
+    case WM_INITMENUPOPUP: {
+        HMENU m = (HMENU)w;
+        BOOL bookOk = cur_book() != NULL;
+        BOOL selOk = g_curNote != NULL;
+        EnableMenuItem(m, IDM_TAB_REN, bookOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_TAB_DEL, (bookOk && g_nBooks > 1) ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_NEW, bookOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_SUB, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_REN, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_NOTE_DEL, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_FMT_BOLD, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_FMT_ITAL, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_FMT_UND, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_FMT_COLOR, selOk ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
+        break;
+    }
+
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDM_NEWDOC:   if (confirm_discard()) doc_new(); break;
+        case IDM_OPEN:     cmd_open(); break;
+        case IDM_SAVE:     cmd_save(); break;
+        case IDM_SAVEAS:   cmd_save_as(); break;
+        case IDM_EXIT:     SendMessageW(h, WM_CLOSE, 0, 0); break;
+        case IDM_TAB_NEW:  tab_add(); break;
+        case IDM_TAB_REN:  tab_rename(); break;
+        case IDM_TAB_DEL:  tab_delete(); break;
+        case IDM_NOTE_NEW: note_add(FALSE); break;
+        case IDM_NOTE_SUB: note_add(TRUE); break;
+        case IDM_NOTE_REN: note_rename(); break;
+        case IDM_NOTE_DEL: note_delete(); break;
+        case IDM_FMT_BOLD:  fmt_toggle(CFM_BOLD, CFE_BOLD); break;
+        case IDM_FMT_ITAL:  fmt_toggle(CFM_ITALIC, CFE_ITALIC); break;
+        case IDM_FMT_UND:   fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
+        case IDM_FMT_COLOR: fmt_color(); break;
+        case IDM_FMT_FONT:  fmt_font(); break;
+        case IDM_ABOUT:
+            MessageBoxW(h,
+                L"MiniNote - notes hierarchiques en RTF.\n\n"
+                L"Onglets, arbre de notes, editeur RichEdit (RTF).\n"
+                L"Inspire de KeyNote.",
+                APP_NAME, MB_OK | MB_ICONINFORMATION);
+            break;
+        default:
+            if (HIWORD(w) == EN_CHANGE && (HWND)l == g_hEdit && !g_loading) {
+                g_dirty = TRUE;
+                update_title();
+            }
+            break;
+        }
+        return 0;
+
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)l;
+        if (nm->hwndFrom == g_hTab) {
+            if (nm->code == TCN_SELCHANGE) {
+                int i = TabCtrl_GetCurSel(g_hTab);
+                if (i >= 0 && i != g_curBook) {
+                    tree_save_state();
+                    g_curBook = i;
+                    tree_rebuild();
+                }
+            } else if (nm->code == NM_DBLCLK) {
+                tab_rename();
+            }
+        } else if (nm->hwndFrom == g_hTree) {
+            if (nm->code == TVN_SELCHANGED) {
+                NMTREEVIEWW *ntv = (NMTREEVIEWW *)l;
+                if (!g_treeLock && ntv->itemNew.lParam)
+                    note_show((NOTE *)ntv->itemNew.lParam);
+            } else if (nm->code == TVN_ENDLABELEDIT) {
+                LPNMTVDISPINFOW di = (LPNMTVDISPINFOW)l;
+                if (di->item.pszText && di->item.pszText[0]) {
+                    NOTE *n = (NOTE *)di->item.lParam;
+                    free(n->title);
+                    n->title = xwcsdup(di->item.pszText);
+                    TreeView_SetItem(g_hTree, &di->item);
+                    g_dirty = TRUE;
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, TRUE);
+                } else {
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, FALSE);
+                }
+                return TRUE;
+            } else if (nm->code == NM_RCLICK) {
+                tree_context_menu();
+                return 0;
+            }
+        }
+        break;
+    }
+
+    case WM_CLOSE:
+        if (confirm_discard()) DestroyWindow(h);
+        return 0;
+
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
+/* ------------------------------------------------------------------ */
+/* main                                                                */
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow)
+{
+    WNDCLASSW wc;
+    MSG msg;
+    HWND hMain;
+
+    g_hInst = hInst;
+    (void)hPrev; (void)lpCmdLine;
+
+    {
+        INITCOMMONCONTROLSEX icc;
+        icc.dwSize = sizeof(icc);
+        icc.dwICC = ICC_TAB_CLASSES | ICC_TREEVIEW_CLASSES | ICC_STANDARD_CLASSES;
+        InitCommonControlsEx(&icc);
+    }
+
+    memset(&wc, 0, sizeof(wc));
+    wc.hInstance = hInst;
+    wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+
+    wc.lpfnWndProc = main_proc;
+    wc.lpszClassName = MAIN_CLASS;
+    if (!RegisterClassW(&wc)) return 1;
+
+    wc.lpfnWndProc = split_proc;
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpszClassName = SPLIT_CLASS;
+    RegisterClassW(&wc);
+
+    build_accel();
+
+    hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 980, 680,
+        NULL, build_menubar(), hInst, NULL);
+    if (!hMain) return 1;
+    g_hMain = hMain;
+
+    doc_new();
+    layout();
+    ShowWindow(hMain, nShow);
+    UpdateWindow(hMain);
+
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (!TranslateAcceleratorW(hMain, g_hAccel, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (g_hAccel) DestroyAcceleratorTable(g_hAccel);
+    return (int)msg.wParam;
+}
