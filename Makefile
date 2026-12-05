@@ -28,7 +28,7 @@ mininote.exe: mininote.o resources.o
 mininote.o: mininote.c
 	$(CC) $(CFLAGS) -c -o $@ mininote.c
 
-resources.o: resources.rc app.manifest
+resources.o: resources.rc app.manifest mininote.ico
 	$(RC) $< -O coff -o $@
 
 clean:

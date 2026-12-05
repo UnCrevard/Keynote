@@ -3996,7 +3996,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
 
     memset(&wc, 0, sizeof(wc));
     wc.hInstance = hInst;
-    wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = NULL;
 
@@ -4027,6 +4028,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
         NULL, NULL, hInst, NULL);
     if (!hMain) return 1;
     g_hMain = hMain;
+
+    SendMessageW(hMain, WM_SETICON, ICON_BIG, (LPARAM)LoadImageW(hInst,
+        MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    SendMessageW(hMain, WM_SETICON, ICON_SMALL, (LPARAM)LoadImageW(hInst,
+        MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
 
     doc_new();
     if (g_nMru > 0 && GetFileAttributesW(g_mru[0]) != INVALID_FILE_ATTRIBUTES)
