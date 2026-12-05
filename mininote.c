@@ -56,6 +56,7 @@ enum {
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
+    IDM_VIEW_WRAP,
     IDM_ABOUT,
     IDM_PREF_BK, IDM_PREF_TXTCOL, IDM_PREF_FONT, IDM_PREF_RESET,
     IDM_PREF_TREE_BK, IDM_PREF_TREE_TXTCOL, IDM_PREF_TREE_FONT, IDM_PREF_TREE_RESET
@@ -101,6 +102,7 @@ static NOTE  *g_curNote;
 static WCHAR  g_file[MAX_PATH];
 static BOOL   g_dirty, g_loading, g_treeLock, g_drag, g_promptOk;
 static int    g_treeWidth = 230;
+static BOOL   g_wordWrap = TRUE;
 static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
@@ -939,6 +941,19 @@ static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label,
     return g_promptOk ? g_promptText : NULL;
 }
 
+/* Retour automatique a la ligne dans l'editeur */
+
+static void wrap_apply(void)
+{
+    if (g_wordWrap) {
+        SendMessageW(g_hEdit, EM_SETTARGETDEVICE, 0, 0);
+    } else {
+        HDC hdc = GetDC(g_hEdit);
+        SendMessageW(g_hEdit, EM_SETTARGETDEVICE, (WPARAM)hdc, 0);
+        ReleaseDC(g_hEdit, hdc);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Menus, accelerateurs                                                */
 
@@ -979,6 +994,10 @@ static HMENU build_menubar(void)
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Fo&rmat");
 
     m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_VIEW_WRAP, L"Retour a la ligne automatique\tCtrl+W");
+    AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"Afficha&ge");
+
+    m = CreatePopupMenu();
     n = CreatePopupMenu();
     AppendMenuW(n, MF_STRING, IDM_PREF_BK,     L"Couleur de &fond par defaut...");
     AppendMenuW(n, MF_STRING, IDM_PREF_TXTCOL, L"Couleur du &texte par defaut...");
@@ -1013,6 +1032,7 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'B',       IDM_FMT_BOLD },
         { FVIRTKEY | FCONTROL,        'I',       IDM_FMT_ITAL },
         { FVIRTKEY | FCONTROL,        'U',       IDM_FMT_UND },
+        { FVIRTKEY | FCONTROL,        'W',       IDM_VIEW_WRAP },
         { FVIRTKEY,                   VK_F2,     IDM_NOTE_REN },
         { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
     };
@@ -2082,7 +2102,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             richCls = L"RichEdit20W";
         }
         g_hEdit = CreateWindowExW(0, richCls, NULL,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL |
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL | WS_HSCROLL |
             ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
             g_treeWidth + SPLIT_W, TOOL_H + TAB_H,
             (rc.right > g_treeWidth + SPLIT_W) ? rc.right - g_treeWidth - SPLIT_W : 0,
@@ -2097,6 +2117,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
         SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE);
         SendMessageW(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
+        wrap_apply();
         prefs_apply();
         tree_prefs_apply();
         toolbar_sync();
@@ -2158,6 +2179,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         EnableMenuItem(m, IDM_FMT_UND, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_FMT_COLOR, selOk ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
+        CheckMenuItem(m, IDM_VIEW_WRAP, g_wordWrap ? MF_CHECKED : MF_UNCHECKED);
         break;
     }
 
@@ -2178,6 +2200,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_FMT_BOLD:  fmt_toggle(CFM_BOLD, CFE_BOLD); break;
         case IDM_FMT_ITAL:  fmt_toggle(CFM_ITALIC, CFE_ITALIC); break;
         case IDM_FMT_UND:   fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
+        case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; wrap_apply(); break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
         case IDT_BOLD:   fmt_toggle(CFM_BOLD, CFE_BOLD); break;
