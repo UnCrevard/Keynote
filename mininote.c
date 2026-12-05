@@ -35,9 +35,6 @@
 
 #define APP_NAME    L"MiniNote"
 #define MAIN_CLASS  L"MiniNoteMainWnd"
-
-BOOL WINAPI EndMenu(void);
-
 #define SPLIT_CLASS L"MiniNoteSplitter"
 #define PROMPT_CLASS L"MiniNotePrompt"
 #define MENUCLASS    L"MiniNoteMenubar"
