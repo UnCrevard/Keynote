@@ -8,21 +8,30 @@
 ifeq ($(origin CC),default)
 ifeq ($(OS),Windows_NT)
     CC = gcc
+    RC = windres
 else
     ifeq ($(shell uname -s 2>/dev/null),Linux)
         CC = x86_64-w64-mingw32-gcc
+        RC = x86_64-w64-mingw32-windres
     else
         CC = gcc
+        RC = windres
     endif
 endif
 endif
 CFLAGS  ?= -O2 -s -Wall -Wextra -DUNICODE -D_UNICODE -municode -mwindows
 LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
 
-mininote.exe: mininote.c
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+mininote.exe: mininote.o resources.o
+	$(CC) $(CFLAGS) -o $@ mininote.o resources.o $(LDLIBS)
+
+mininote.o: mininote.c
+	$(CC) $(CFLAGS) -c -o $@ mininote.c
+
+resources.o: resources.rc app.manifest
+	$(RC) $< -O coff -o $@
 
 clean:
-	rm -f mininote.exe
+	rm -f mininote.exe mininote.o resources.o
 
 .PHONY: clean

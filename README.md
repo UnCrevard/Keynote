@@ -8,8 +8,10 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
   (notes et sous-notes, renommage en place avec F2, menu contextuel clic droit).
 - **Editeur RTF** (RichEdit) : gras, italique, souligne, couleurs, polices...
 - **Barre d'outils** : police et taille en cours, styles (gras/italique/souligne/
-  barre), alignement gauche/centre/droite et boutons de couleur (encre/fond),
-  synchronises avec la selection.
+  barre), alignement gauche/centre/droite et boutons de couleur (encre et fond
+  du texte selectionne), synchronises avec la selection.
+- **Styles visuels** : manifeste Common Controls v6 (boutons, listes et dialogues
+  thematises) et gestion de la densite de pixels (DPI aware).
 - **Parametres** : couleur de fond, couleur du texte et police par defaut
   appliquees aux nouvelles notes ; meme chose pour l'arbre de notes
   (persistees dans `mininote.ini`, cree a cote de l'executable).
@@ -27,8 +29,9 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 ### MinGW (recommande)
 
 ```sh
+x86_64-w64-mingw32-windres resources.rc -O coff -o resources.o
 x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
-    -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
+    -o mininote.exe mininote.c resources.o -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
 ```
 
 ou simplement `make` (le Makefile utilise le cross-compilateur MinGW par defaut ;

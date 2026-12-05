@@ -6,8 +6,9 @@
  * Format de fichier : .notes (binaire, cf. doc_save_to / doc_load_from).
  *
  * Compilation MinGW :
+ *   x86_64-w64-mingw32-windres resources.rc -O coff -o resources.o
  *   x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
- *       -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
+ *       -o mininote.exe mininote.c resources.o -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
  * Compilation MSVC :
  *   cl /O2 /W3 /DUNICODE /D_UNICODE mininote.c /link /SUBSYSTEM:WINDOWS ^
  *       user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib dwmapi.lib
@@ -1394,6 +1395,15 @@ static COLORREF toolbar_ink_color(void)
     return cf.crTextColor;
 }
 
+static COLORREF toolbar_bk_color(void)
+{
+    CHARFORMAT2W cf;
+
+    fmt_get(&cf);
+    if (cf.dwEffects & CFE_AUTOBACKCOLOR) return g_editBk;
+    return cf.crBackColor;
+}
+
 /* ------------------------------------------------------------------ */
 /* Format (RTF)                                                        */
 
@@ -1434,6 +1444,29 @@ static void fmt_color(void)
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_COLOR;
     cf.crTextColor = cc.rgbResult;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    g_dirty = TRUE;
+    toolbar_sync();
+}
+
+static void fmt_back_color(void)
+{
+    CHOOSECOLORW cc;
+    CHARFORMAT2W cf;
+
+    fmt_get(&cf);
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g_hMain;
+    cc.rgbResult = (cf.dwEffects & CFE_AUTOBACKCOLOR) ? g_editBk : cf.crBackColor;
+    cc.lpCustColors = g_custColors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_BACKCOLOR;
+    cf.crBackColor = cc.rgbResult;
     SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     g_dirty = TRUE;
     toolbar_sync();
@@ -2046,14 +2079,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDT_ALIGN_C: fmt_align(PFA_CENTER); break;
         case IDT_ALIGN_R: fmt_align(PFA_RIGHT); break;
         case IDT_INK:    fmt_color(); break;
-        case IDT_BKG:
-            if (prefs_pick_color(&g_editBk)) {
-                g_defBk = g_editBk;
-                set_edit_bg(g_editBk);
-                g_dirty = TRUE;
-                update_title();
-            }
-            break;
+        case IDT_BKG:   fmt_back_color(); break;
         case IDM_PREF_BK:     prefs_bgcolor(); break;
         case IDM_PREF_TXTCOL: prefs_textcolor(); break;
         case IDM_PREF_FONT:   prefs_font(); break;
@@ -2115,7 +2141,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 
         if (d->CtlType != ODT_BUTTON) break;
         if (d->CtlID == IDT_INK) c = toolbar_ink_color();
-        else if (d->CtlID == IDT_BKG) c = g_editBk;
+        else if (d->CtlID == IDT_BKG) c = toolbar_bk_color();
         else break;
         rc2 = d->rcItem;
         InflateRect(&rc2, -3, -3);
