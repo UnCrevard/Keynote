@@ -7,10 +7,10 @@
  *
  * Compilation MinGW :
  *   x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
- *       -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32
+ *       -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
  * Compilation MSVC :
  *   cl /O2 /W3 /DUNICODE /D_UNICODE mininote.c /link /SUBSYSTEM:WINDOWS ^
- *       user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib
+ *       user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib dwmapi.lib
  */
 
 #ifndef UNICODE
@@ -26,6 +26,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <richedit.h>
+#include <dwmapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,12 @@
 #define PROMPT_CLASS L"MiniNotePrompt"
 #define KNT_MAGIC   "KNT1"
 #define SET_MAGIC   "SET1"
+#define MRU_MAX     8
+#define IDM_MRU_FIRST 300
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
 #define NO_PARENT   0xFFFFFFFFu
 #define TAB_H       30
 #define SPLIT_W     5
@@ -90,6 +97,12 @@ static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
 static WCHAR  g_iniPath[MAX_PATH];
+static WCHAR  g_mru[MRU_MAX][MAX_PATH];
+static int    g_nMru;
+static HMENU  g_hMruMenu;
+static BOOL   g_dark;
+static HBRUSH g_hbrMain;
+static UINT   g_autoNotes = 1, g_autoTree = 1;
 static COLORREF g_defBk = RGB(255, 255, 255);
 static COLORREF g_defText = RGB(0, 0, 0);
 static WCHAR  g_defFace[LF_FACESIZE];
@@ -134,6 +147,8 @@ static void   prefs_save(void);
 static void   tree_prefs_apply(void);
 static void   tree_prefs_font(void);
 static void   tree_prefs_reset(void);
+static void   mru_add(const WCHAR *path);
+static void   theme_apply(void);
 static HMENU  build_menubar(void);
 static void   build_accel(void);
 
@@ -190,6 +205,69 @@ static void update_title(void)
     const WCHAR *fn = g_file[0] ? g_file : L"Sans titre.notes";
     swprintf(t, MAX_PATH + 64, L"%s%s - %s", g_dirty ? L"*" : L"", APP_NAME, fn);
     SetWindowTextW(g_hMain, t);
+}
+
+/* ------------------------------------------------------------------ */
+/* Fichiers recents (MRU)                                              */
+
+static void mru_save(void)
+{
+    int i;
+    WCHAR k[16];
+
+    for (i = 0; i < MRU_MAX; i++) {
+        swprintf(k, 16, L"File%d", i + 1);
+        WritePrivateProfileStringW(L"recent", k, i < g_nMru ? g_mru[i] : L"", g_iniPath);
+    }
+}
+
+static void mru_load(void)
+{
+    int i;
+    WCHAR k[16];
+
+    g_nMru = 0;
+    for (i = 0; i < MRU_MAX; i++) {
+        swprintf(k, 16, L"File%d", i + 1);
+        GetPrivateProfileStringW(L"recent", k, L"", g_mru[g_nMru], MAX_PATH, g_iniPath);
+        if (g_mru[g_nMru][0]) g_nMru++;
+    }
+}
+
+static void mru_update_menu(void)
+{
+    int i;
+    const WCHAR *base;
+
+    if (!g_hMruMenu) return;
+    while (DeleteMenuW(g_hMruMenu, 0, MF_BYPOSITION)) {}
+    if (g_nMru == 0) {
+        AppendMenuW(g_hMruMenu, MF_STRING | MF_GRAYED, IDM_MRU_FIRST, L"(vide)");
+        return;
+    }
+    for (i = 0; i < g_nMru; i++) {
+        base = wcsrchr(g_mru[i], L'\\');
+        if (!base) base = wcsrchr(g_mru[i], L'/');
+        base = base ? base + 1 : g_mru[i];
+        AppendMenuW(g_hMruMenu, MF_STRING, IDM_MRU_FIRST + i, base);
+    }
+}
+
+static void mru_add(const WCHAR *path)
+{
+    int i, j;
+
+    for (i = 0; i < g_nMru; i++)
+        if (lstrcmpiW(g_mru[i], path) == 0) break;
+    if (i >= g_nMru) {
+        if (g_nMru < MRU_MAX) g_nMru++;
+        else i = MRU_MAX - 1;
+    }
+    for (j = i; j > 0; j--)
+        lstrcpynW(g_mru[j], g_mru[j - 1], MAX_PATH);
+    lstrcpynW(g_mru[0], path, MAX_PATH);
+    mru_save();
+    mru_update_menu();
 }
 
 /* ------------------------------------------------------------------ */
@@ -564,6 +642,7 @@ static BOOL doc_save_to(const WCHAR *path)
     g_file[MAX_PATH - 1] = 0;
     g_dirty = FALSE;
     update_title();
+    mru_add(path);
     return TRUE;
 }
 
@@ -693,9 +772,10 @@ static BOOL doc_load_from(const WCHAR *path)
 
     tabs_rebuild();
     tree_rebuild();
-    prefs_apply();
+    SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0, g_defBk);
     tree_prefs_apply();
     update_title();
+    mru_add(path);
     return TRUE;
 
 bad:
@@ -788,6 +868,10 @@ static HMENU build_menubar(void)
     AppendMenuW(m, MF_STRING, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
     AppendMenuW(m, MF_STRING, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     AppendMenuW(m, MF_STRING, IDM_SAVEAS,  L"Enregistrer &sous...");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    g_hMruMenu = CreatePopupMenu();
+    mru_update_menu();
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)g_hMruMenu, L"Ouvrir &recent");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_EXIT,    L"&Quitter");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Fichier");
@@ -1164,6 +1248,70 @@ static void fmt_font(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Theme (mode sombre / clair du systeme)                              */
+
+typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
+
+static FN_SETWINDOWTHEME theme_set_window_theme(void)
+{
+    static FN_SETWINDOWTHEME fn;
+    HMODULE m;
+
+    if (!fn) {
+        m = LoadLibraryW(L"uxtheme.dll");
+        if (m) fn = (FN_SETWINDOWTHEME)(void *)GetProcAddress(m, "SetWindowTheme");
+    }
+    return fn;
+}
+
+static BOOL prefs_is_dark(void)
+{
+    HKEY k;
+    DWORD v = 1, type = 0, sz = sizeof(v);
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            0, KEY_QUERY_VALUE, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, L"AppsUseLightTheme", NULL, &type, (BYTE *)&v, &sz) != ERROR_SUCCESS
+                || type != REG_DWORD)
+            v = 1;
+        RegCloseKey(k);
+    }
+    return v == 0;
+}
+
+static void apply_dark_titlebar(HWND h, BOOL dark)
+{
+    BOOL on = dark;
+
+    if (DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &on, sizeof(on)) != S_OK)
+        DwmSetWindowAttribute(h, 19, &on, sizeof(on));
+}
+
+static void theme_apply(void)
+{
+    FN_SETWINDOWTHEME swt;
+
+    if (g_hbrMain) DeleteObject(g_hbrMain);
+    g_hbrMain = CreateSolidBrush(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
+    if (g_hMain) apply_dark_titlebar(g_hMain, g_dark);
+    if (g_autoNotes) {
+        g_defBk = g_dark ? RGB(30, 30, 30) : RGB(255, 255, 255);
+        g_defText = g_dark ? RGB(220, 220, 220) : RGB(0, 0, 0);
+    }
+    if (g_autoTree) {
+        g_treeBk = g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW);
+        g_treeText = g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT);
+    }
+    if (!g_hTree || !g_hEdit) return;
+    swt = theme_set_window_theme();
+    if (swt) swt(g_hTree, g_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+    SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0, g_defBk);
+    tree_prefs_apply();
+    InvalidateRect(g_hMain, NULL, TRUE);
+}
+
+/* ------------------------------------------------------------------ */
 /* Parametres : style par defaut des notes                             */
 
 #define PREFS_NAME L"mininote.ini"
@@ -1226,6 +1374,8 @@ static COLORREF prefs_get_color(const WCHAR *sec, const WCHAR *name, COLORREF de
 
 static void prefs_save(void)
 {
+    prefs_put_uint(L"theme", L"AutoNotes", g_autoNotes);
+    prefs_put_uint(L"theme", L"AutoTree", g_autoTree);
     prefs_put_color(L"notes", L"BkColor",    g_defBk);
     prefs_put_color(L"notes", L"TextColor",  g_defText);
     WritePrivateProfileStringW(L"notes", L"FontFace", g_defFace, g_iniPath);
@@ -1261,12 +1411,29 @@ static void prefs_load(void)
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
+    g_dark = prefs_is_dark();
+    g_autoNotes = prefs_get_uint(L"theme", L"AutoNotes", 1);
+    g_autoTree = prefs_get_uint(L"theme", L"AutoTree", 1);
+    if (g_autoNotes) {
+        g_defBk = g_dark ? RGB(30, 30, 30) : RGB(255, 255, 255);
+        g_defText = g_dark ? RGB(220, 220, 220) : RGB(0, 0, 0);
+    }
+    if (g_autoTree) {
+        g_treeBk = g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW);
+        g_treeText = g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT);
+    }
     if (GetFileAttributesW(g_iniPath) == INVALID_FILE_ATTRIBUTES) {
         prefs_save();
         return;
     }
-    g_defBk = prefs_get_color(L"notes", L"BkColor", RGB(255, 255, 255));
-    g_defText = prefs_get_color(L"notes", L"TextColor", RGB(0, 0, 0));
+    if (!g_autoNotes) {
+        g_defBk = prefs_get_color(L"notes", L"BkColor", RGB(255, 255, 255));
+        g_defText = prefs_get_color(L"notes", L"TextColor", RGB(0, 0, 0));
+    }
+    if (!g_autoTree) {
+        g_treeBk = prefs_get_color(L"tree", L"BkColor", GetSysColor(COLOR_WINDOW));
+        g_treeText = prefs_get_color(L"tree", L"TextColor", GetSysColor(COLOR_WINDOWTEXT));
+    }
     g_defHeight = prefs_get_uint(L"notes", L"FontHeight", 0);
     g_defEffects = prefs_get_uint(L"notes", L"FontEffects", 0);
     prefs_get_str(L"notes", L"FontFace", g_defFace);
@@ -1295,6 +1462,7 @@ static BOOL prefs_pick_color(COLORREF *val)
 static void prefs_bgcolor(void)
 {
     if (prefs_pick_color(&g_defBk)) {
+        g_autoNotes = 0;
         prefs_apply();
         prefs_save();
         g_dirty = TRUE;
@@ -1305,6 +1473,7 @@ static void prefs_bgcolor(void)
 static void prefs_textcolor(void)
 {
     if (prefs_pick_color(&g_defText)) {
+        g_autoNotes = 0;
         prefs_apply();
         prefs_save();
         g_dirty = TRUE;
@@ -1352,8 +1521,9 @@ static void prefs_font(void)
 
 static void prefs_reset(void)
 {
-    g_defBk = RGB(255, 255, 255);
-    g_defText = RGB(0, 0, 0);
+    g_autoNotes = 1;
+    g_defBk = g_dark ? RGB(30, 30, 30) : RGB(255, 255, 255);
+    g_defText = g_dark ? RGB(220, 220, 220) : RGB(0, 0, 0);
     g_defFace[0] = 0;
     g_defHeight = 0;
     g_defEffects = 0;
@@ -1433,8 +1603,9 @@ static void tree_prefs_font(void)
 
 static void tree_prefs_reset(void)
 {
-    g_treeBk = GetSysColor(COLOR_WINDOW);
-    g_treeText = GetSysColor(COLOR_WINDOWTEXT);
+    g_autoTree = 1;
+    g_treeBk = g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW);
+    g_treeText = g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT);
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
@@ -1491,7 +1662,10 @@ static LRESULT CALLBACK split_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         return TRUE;
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        BeginPaint(h, &ps);
+        HDC hdc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(hdc, &rc, g_hbrMain);
         EndPaint(h, &ps);
         return 0;
     }
@@ -1553,6 +1727,24 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         layout();
         return 0;
 
+    case WM_ERASEBKGND: {
+        HDC hdc = (HDC)w;
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(hdc, &rc, g_hbrMain);
+        return 1;
+    }
+
+    case WM_SETTINGCHANGE:
+        if (l && lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet") == 0) {
+            BOOL dark = prefs_is_dark();
+            if (dark != g_dark) {
+                g_dark = dark;
+                theme_apply();
+            }
+        }
+        break;
+
     case WM_SETFOCUS:
         SetFocus(g_hEdit);
         return 0;
@@ -1605,6 +1797,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_PREF_RESET:  prefs_reset(); break;
         case IDM_PREF_TREE_BK:
             if (prefs_pick_color(&g_treeBk)) {
+                g_autoTree = 0;
                 tree_prefs_apply();
                 prefs_save();
                 g_dirty = TRUE;
@@ -1613,6 +1806,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             break;
         case IDM_PREF_TREE_TXTCOL:
             if (prefs_pick_color(&g_treeText)) {
+                g_autoTree = 0;
                 tree_prefs_apply();
                 prefs_save();
                 g_dirty = TRUE;
@@ -1629,7 +1823,14 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 APP_NAME, MB_OK | MB_ICONINFORMATION);
             break;
         default:
-            if (HIWORD(w) == EN_CHANGE && (HWND)l == g_hEdit && !g_loading) {
+            if (LOWORD(w) >= IDM_MRU_FIRST && LOWORD(w) < IDM_MRU_FIRST + MRU_MAX) {
+                int idx = LOWORD(w) - IDM_MRU_FIRST;
+                WCHAR path[MAX_PATH];
+                if (idx < g_nMru && confirm_discard()) {
+                    lstrcpynW(path, g_mru[idx], MAX_PATH);
+                    doc_load_from(path);
+                }
+            } else if (HIWORD(w) == EN_CHANGE && (HWND)l == g_hEdit && !g_loading) {
                 g_dirty = TRUE;
                 update_title();
             }
@@ -1710,7 +1911,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     wc.hInstance = hInst;
     wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.hbrBackground = NULL;
 
     wc.lpfnWndProc = main_proc;
     wc.lpszClassName = MAIN_CLASS;
@@ -1724,6 +1925,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     build_accel();
     prefs_init_path();
     prefs_load();
+    mru_load();
+    theme_apply();
 
     hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
         WS_OVERLAPPEDWINDOW,

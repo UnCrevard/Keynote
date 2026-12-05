@@ -17,7 +17,7 @@ else
 endif
 endif
 CFLAGS  ?= -O2 -s -Wall -Wextra -DUNICODE -D_UNICODE -municode -mwindows
-LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32
+LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
 
 mininote.exe: mininote.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)

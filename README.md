@@ -13,6 +13,11 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 - **Fichier .notes** : tout le carnet (onglets + arbres + contenu RTF de chaque note
   + couleurs du document) dans un seul fichier binaire
   (les anciens fichiers .knt restent ouvrables).
+- **Fichiers recents** : sous-menu "Ouvrir recent" (8 derniers fichiers ouverts ou
+  enregistres, persistes dans `mininote.ini`).
+- **Theme Windows** : barre de titre et couleurs suivent le mode sombre/clair du
+  systeme (et ses changements a chaud) ; les couleurs explicites de `mininote.ini`
+  restent prioritaires.
 
 ## Compilation
 
@@ -20,7 +25,7 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 
 ```sh
 x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
-    -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32
+    -o mininote.exe mininote.c -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
 ```
 
 ou simplement `make` (le Makefile utilise le cross-compilateur MinGW par defaut ;
