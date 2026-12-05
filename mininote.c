@@ -1714,11 +1714,13 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
         RECT rc, rt;
+        HFONT of;
         int i, x = 4;
 
         GetClientRect(h, &rc);
         FillRect(dc, &rc, g_hbrMenu);
         SetBkMode(dc, TRANSPARENT);
+        of = (HFONT)SelectObject(dc, ui_menu_font());
         for (i = 0; i < g_nMenuPop; i++) {
             int wd = menubar_title_width(i);
             rt.left = x; rt.top = 0;
@@ -1735,6 +1737,7 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             x += wd;
         }
+        SelectObject(dc, of);
         EndPaint(h, &ps);
         return 0;
     }
