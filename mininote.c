@@ -99,7 +99,7 @@ static WCHAR  g_promptText[256];
 static WCHAR  g_iniPath[MAX_PATH];
 static WCHAR  g_mru[MRU_MAX][MAX_PATH];
 static int    g_nMru;
-static HMENU  g_hMruMenu;
+static HMENU  g_hFileMenu;
 static BOOL   g_dark;
 static HBRUSH g_hbrMain;
 static UINT   g_autoNotes = 1, g_autoTree = 1;
@@ -239,18 +239,20 @@ static void mru_update_menu(void)
     int i;
     const WCHAR *base;
 
-    if (!g_hMruMenu) return;
-    while (DeleteMenu(g_hMruMenu, 0, MF_BYPOSITION)) {}
-    if (g_nMru == 0) {
-        AppendMenuW(g_hMruMenu, MF_STRING | MF_GRAYED, IDM_MRU_FIRST, L"(vide)");
-        return;
+    if (!g_hFileMenu) return;
+    while (GetMenuItemCount(g_hFileMenu) > 4)
+        DeleteMenu(g_hFileMenu, 4, MF_BYPOSITION);
+    if (g_nMru > 0) {
+        AppendMenuW(g_hFileMenu, MF_SEPARATOR, 0, NULL);
+        for (i = 0; i < g_nMru; i++) {
+            base = wcsrchr(g_mru[i], L'\\');
+            if (!base) base = wcsrchr(g_mru[i], L'/');
+            base = base ? base + 1 : g_mru[i];
+            AppendMenuW(g_hFileMenu, MF_STRING, IDM_MRU_FIRST + i, base);
+        }
     }
-    for (i = 0; i < g_nMru; i++) {
-        base = wcsrchr(g_mru[i], L'\\');
-        if (!base) base = wcsrchr(g_mru[i], L'/');
-        base = base ? base + 1 : g_mru[i];
-        AppendMenuW(g_hMruMenu, MF_STRING, IDM_MRU_FIRST + i, base);
-    }
+    AppendMenuW(g_hFileMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(g_hFileMenu, MF_STRING, IDM_EXIT, L"&Quitter");
 }
 
 static void mru_add(const WCHAR *path)
@@ -896,13 +898,9 @@ static HMENU build_menubar(void)
     AppendMenuW(m, MF_STRING, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
     AppendMenuW(m, MF_STRING, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     AppendMenuW(m, MF_STRING, IDM_SAVEAS,  L"Enregistrer &sous...");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    g_hMruMenu = CreatePopupMenu();
-    mru_update_menu();
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)g_hMruMenu, L"Ouvrir &recent");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, IDM_EXIT,    L"&Quitter");
     AppendMenuW(mb, MF_POPUP, (UINT_PTR)m, L"&Fichier");
+    g_hFileMenu = m;
+    mru_update_menu();
 
     m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");

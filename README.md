@@ -13,8 +13,8 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 - **Fichier .notes** : tout le carnet (onglets + arbres + contenu RTF de chaque note
   + couleurs du document) dans un seul fichier binaire
   (les anciens fichiers .knt restent ouvrables).
-- **Fichiers recents** : sous-menu "Ouvrir recent" (8 derniers fichiers ouverts ou
-  enregistres, persistes dans `mininote.ini`).
+- **Fichiers recents** : ajoutes a la suite dans le menu Fichier (8 derniers
+  fichiers ouverts ou enregistres, persistes dans `mininote.ini`).
 - **Theme Windows** : barre de titre et couleurs suivent le mode sombre/clair du
   systeme (et ses changements a chaud) ; les couleurs explicites de `mininote.ini`
   restent prioritaires.
