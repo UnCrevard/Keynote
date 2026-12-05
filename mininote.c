@@ -55,7 +55,7 @@ enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT,
-    IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL,
+    IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
     IDM_VIEW_WRAP,
@@ -125,7 +125,7 @@ static HWND   g_hAlignL, g_hAlignC, g_hAlignR, g_hInkBtn, g_hBkgBtn;
 static HFONT  g_hFontB, g_hFontI, g_hFontU, g_hFontS;
 static BOOL   g_tbBold, g_tbItal, g_tbUnd, g_tbStrike;
 static WORD   g_tbAlign;
-static HFONT  g_hUiFont;
+static HFONT  g_hUiFont, g_hUiFontBold;
 static HBRUSH g_hbrTabSel, g_hbrAccent, g_hbrCtl, g_hbrMenu;
 static COLORREF g_accent;
 static WNDPROC g_tabOldProc;
@@ -886,6 +886,8 @@ static void ui_font_create(void)
     if (g_uiFace[0]) lstrcpynW(lf.lfFaceName, g_uiFace, LF_FACESIZE);
     else lstrcpynW(lf.lfFaceName, L"Segoe UI", LF_FACESIZE);
     g_hUiFont = CreateFontIndirectW(&lf);
+    lf.lfWeight = FW_BOLD;
+    g_hUiFontBold = CreateFontIndirectW(&lf);
 }
 
 static const WCHAR *prompt(HWND owner, const WCHAR *caption, const WCHAR *label, const WCHAR *def)
@@ -1018,6 +1020,9 @@ static HMENU build_menubar(void)
     menu_popup(mb, m, L"&Edition");
 
     m = CreatePopupMenu();
+    menu_item(m, IDM_TAB_NEXT, L"Onglet suivant\tCtrl+Tab");
+    menu_item(m, IDM_TAB_PREV, L"Onglet precedent\tCtrl+Maj+Tab");
+    menu_sep(m);
     menu_item(m, IDM_TAB_NEW, L"Nouvel onglet\tCtrl+T");
     menu_item(m, IDM_TAB_REN, L"&Renommer l'onglet...");
     menu_item(m, IDM_TAB_DEL, L"&Supprimer l'onglet");
@@ -1081,6 +1086,13 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'I',       IDM_FMT_ITAL },
         { FVIRTKEY | FCONTROL,        'U',       IDM_FMT_UND },
         { FVIRTKEY | FCONTROL,        'W',       IDM_VIEW_WRAP },
+        { FVIRTKEY | FCONTROL,        VK_TAB,    IDM_TAB_NEXT },
+        { FVIRTKEY | FCONTROL | FSHIFT, VK_TAB,  IDM_TAB_PREV },
+        { FVIRTKEY | FCONTROL,        'Z',       IDM_EDIT_UNDO },
+        { FVIRTKEY | FCONTROL,        'X',       IDM_EDIT_CUT },
+        { FVIRTKEY | FCONTROL,        'C',       IDM_EDIT_COPY },
+        { FVIRTKEY | FCONTROL,        'V',       IDM_EDIT_PASTE },
+        { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
         { FVIRTKEY,                   VK_F2,     IDM_NOTE_REN },
         { FVIRTKEY,                   VK_DELETE, IDM_NOTE_DEL },
     };
@@ -1186,6 +1198,20 @@ static void tab_rename(void)
     ti.pszText = b->name;
     TabCtrl_SetItem(g_hTab, g_curBook, &ti);
     g_dirty = TRUE;
+}
+
+/* Onglet suivant / precedent (Ctrl+Tab, Ctrl+Maj+Tab) */
+
+static void tab_switch(int dir)
+{
+    int i = TabCtrl_GetCurSel(g_hTab);
+
+    if (!g_hTab || g_nBooks <= 1 || i < 0) return;
+    tree_save_state();
+    i = (i + dir + g_nBooks) % g_nBooks;
+    TabCtrl_SetCurSel(g_hTab, i);
+    g_curBook = i;
+    tree_rebuild();
 }
 
 static void tab_delete(void)
@@ -1770,7 +1796,7 @@ static void theme_apply(void)
     if (g_hbrAccent) DeleteObject(g_hbrAccent);
     if (g_hbrCtl) DeleteObject(g_hbrCtl);
     if (g_hbrMenu) DeleteObject(g_hbrMenu);
-    g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : RGB(255, 255, 255));
+    g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(55, 55, 55) : RGB(255, 255, 255));
     g_hbrMenu = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : GetSysColor(COLOR_MENU));
     g_accent = ui_accent_color();
     g_hbrAccent = CreateSolidBrush(g_accent);
@@ -2047,12 +2073,14 @@ static void prefs_font(void)
 static void ui_font_refresh(void)
 {
     LOGFONTW lf;
-    HFONT old, *fb[4];
+    HFONT old, oldb, *fb[4];
 
     old = g_hUiFont;
+    oldb = g_hUiFontBold;
     ui_font_create();
     if (!g_hUiFont) g_hUiFont = old;
     if (g_hUiFont != old && old) DeleteObject(old);
+    if (g_hUiFontBold != oldb && oldb) DeleteObject(oldb);
 
     if (!g_hTab) return;
     SendMessageW(g_hTab, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
@@ -2457,6 +2485,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_TAB_NEW:  tab_add(); break;
         case IDM_TAB_REN:  tab_rename(); break;
         case IDM_TAB_DEL:  tab_delete(); break;
+        case IDM_TAB_NEXT: tab_switch(1); break;
+        case IDM_TAB_PREV: tab_switch(-1); break;
         case IDM_NOTE_NEW: note_add(FALSE); break;
         case IDM_NOTE_SUB: note_add(TRUE); break;
         case IDM_NOTE_REN: note_rename(); break;
@@ -2641,11 +2671,15 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             TCITEMW ti;
             BOOL sel = (d->itemState & ODS_SELECTED) != 0;
             RECT rc3 = d->rcItem, bar;
+            HFONT cf, of;
+            cf = (HFONT)SendMessageW(d->hwndItem, WM_GETFONT, 0, 0);
+            of = (HFONT)SelectObject(d->hDC,
+                (sel && g_hUiFontBold) ? g_hUiFontBold : cf);
             FillRect(d->hDC, &rc3, g_hbrMain);
             if (sel) {
                 FillRect(d->hDC, &rc3, g_hbrTabSel);
                 bar = rc3;
-                bar.top = bar.bottom - 3;
+                bar.top = bar.bottom - 4;
                 FillRect(d->hDC, &bar, g_hbrAccent);
             }
             memset(&ti, 0, sizeof(ti));
@@ -2655,10 +2689,11 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             txt[0] = 0;
             if (TabCtrl_GetItem(d->hwndItem, d->itemID, &ti)) {
                 SetBkMode(d->hDC, TRANSPARENT);
-                SetTextColor(d->hDC, sel ? (g_dark ? RGB(240, 240, 240) : RGB(0, 0, 0))
+                SetTextColor(d->hDC, sel ? (g_dark ? RGB(250, 250, 250) : RGB(0, 0, 0))
                                          : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
                 DrawTextW(d->hDC, txt, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
+            SelectObject(d->hDC, of);
             return TRUE;
         }
         if (d->CtlType != ODT_BUTTON) break;
