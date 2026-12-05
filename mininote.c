@@ -49,7 +49,7 @@
 
 typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define TAB_H       24
-#define TOOL_H      24
+#define TOOL_H      22
 #define SPLIT_W     5
 #define ID_EDIT     100
 #define PREFS_CLASS L"MiniNotePrefs"
@@ -66,6 +66,7 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define IDP_BBROWSE 510
 #define IDP_BDEF    511
 #define IDP_AINDENT 512
+#define IDP_ALBL    513
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
@@ -1162,9 +1163,19 @@ static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             prefs_path_update(h);
             return 0;
         case IDP_AINDENT:
-            g_autoIndent = IsDlgButtonChecked(h, IDP_AINDENT) == BST_CHECKED;
+        case IDP_ALBL: {
+            HWND cb = GetDlgItem(h, IDP_AINDENT);
+            BOOL on;
+            if (LOWORD(w) == IDP_ALBL) {
+                on = (IsDlgButtonChecked(h, IDP_AINDENT) != BST_CHECKED);
+                SendMessageW(cb, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+            } else {
+                on = (IsDlgButtonChecked(h, IDP_AINDENT) == BST_CHECKED);
+            }
+            g_autoIndent = on;
             prefs_save();
             return 0;
+        }
         case IDOK:
         case IDCANCEL:
             g_hPrefs = NULL;
@@ -1238,13 +1249,15 @@ static void settings_open(void)
 
     c = prefs_ctl(g_hPrefs, L"STATIC", L"Edition", 0, 14, 74, 200, 20, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
-    c = prefs_ctl(g_hPrefs, L"BUTTON", L"Indentation automatique (Entree)",
-        WS_TABSTOP | BS_AUTOCHECKBOX, 24, 98, 260, 22, IDP_AINDENT);
+    c = prefs_ctl(g_hPrefs, L"BUTTON", L"",
+        WS_TABSTOP | BS_AUTOCHECKBOX, 24, 98, 20, 22, IDP_AINDENT);
     SendMessageW(c, BM_SETCHECK, g_autoIndent ? BST_CHECKED : BST_UNCHECKED, 0);
     {
         FN_SETWINDOWTHEME swt = theme_set_window_theme();
         if (swt && g_dark) swt(c, L"DarkMode_Explorer", NULL);
     }
+    prefs_ctl(g_hPrefs, L"STATIC", L"Indentation automatique (Entree)",
+        SS_NOTIFY, 52, 100, 300, 20, IDP_ALBL);
 
     c = prefs_ctl(g_hPrefs, L"STATIC", L"Notes (style par defaut)", 0, 14, 132, 250, 20, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(g_hUiFontBold ? g_hUiFontBold : hf), TRUE);
@@ -1721,40 +1734,40 @@ static void toolbar_create(HWND parent)
 
     g_hFontCombo = CreateWindowExW(0, L"COMBOBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_SORT,
-        4, 1, 210, 240, parent, (HMENU)(INT_PTR)IDT_FONT, g_hInst, NULL);
+        4, 0, 210, 240, parent, (HMENU)(INT_PTR)IDT_FONT, g_hInst, NULL);
     g_hSizeCombo = CreateWindowExW(0, L"COMBOBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWN,
-        220, 1, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
+        220, 0, 56, 240, parent, (HMENU)(INT_PTR)IDT_SIZE, g_hInst, NULL);
 
     g_hBoldBtn = CreateWindowExW(0, L"BUTTON", L"B",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        284, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
+        284, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_BOLD, g_hInst, NULL);
     g_hItalBtn = CreateWindowExW(0, L"BUTTON", L"I",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        312, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
+        312, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ITAL, g_hInst, NULL);
     g_hUndBtn = CreateWindowExW(0, L"BUTTON", L"U",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        340, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
+        340, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_UND, g_hInst, NULL);
     g_hStrikeBtn = CreateWindowExW(0, L"BUTTON", L"S",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        368, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
+        368, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_STRIKE, g_hInst, NULL);
 
     g_hAlignL = CreateWindowExW(0, L"BUTTON", L"\x2190",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        404, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
+        404, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_L, g_hInst, NULL);
     g_hAlignC = CreateWindowExW(0, L"BUTTON", L"\x2261",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        432, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
+        432, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_C, g_hInst, NULL);
     g_hAlignR = CreateWindowExW(0, L"BUTTON", L"\x2192",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        460, 1, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
+        460, 0, 26, 22, parent, (HMENU)(INT_PTR)IDT_ALIGN_R, g_hInst, NULL);
 
     g_hInkBtn = CreateWindowExW(0, L"BUTTON", L"A",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        496, 1, 46, 22, parent, (HMENU)(INT_PTR)IDT_INK, g_hInst, NULL);
+        496, 0, 46, 22, parent, (HMENU)(INT_PTR)IDT_INK, g_hInst, NULL);
     g_hBkgBtn = CreateWindowExW(0, L"BUTTON", L"F",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        546, 1, 46, 22, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
+        546, 0, 46, 22, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
 
     hdc = GetDC(NULL);
     memset(&lf, 0, sizeof(lf));
