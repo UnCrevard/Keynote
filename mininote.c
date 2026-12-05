@@ -124,7 +124,7 @@ static HFONT  g_hFontB, g_hFontI, g_hFontU, g_hFontS;
 static BOOL   g_tbBold, g_tbItal, g_tbUnd, g_tbStrike;
 static WORD   g_tbAlign;
 static HFONT  g_hUiFont;
-static HBRUSH g_hbrTabSel, g_hbrAccent, g_hbrCtl;
+static HBRUSH g_hbrTabSel, g_hbrAccent, g_hbrCtl, g_hbrMenu;
 static COLORREF g_accent;
 static WNDPROC g_tabOldProc;
 static BOOL   g_tbSync;
@@ -179,6 +179,7 @@ static void   mru_add(const WCHAR *path);
 static void   menu_item(HMENU m, UINT id, const WCHAR *txt);
 static void   menu_sep(HMENU m);
 static void   theme_apply(void);
+static void   menu_theme_apply(void);
 static HMENU  build_menubar(void);
 static void   build_accel(void);
 
@@ -1691,7 +1692,9 @@ static void theme_apply(void)
     if (g_hbrTabSel) DeleteObject(g_hbrTabSel);
     if (g_hbrAccent) DeleteObject(g_hbrAccent);
     if (g_hbrCtl) DeleteObject(g_hbrCtl);
+    if (g_hbrMenu) DeleteObject(g_hbrMenu);
     g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : RGB(255, 255, 255));
+    g_hbrMenu = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : GetSysColor(COLOR_MENU));
     g_accent = ui_accent_color();
     g_hbrAccent = CreateSolidBrush(g_accent);
     g_hbrCtl = g_dark ? CreateSolidBrush(RGB(43, 43, 43)) : NULL;
@@ -1717,6 +1720,25 @@ static void theme_apply(void)
     tree_prefs_apply();
     if (g_hMain) InvalidateRect(g_hMain, NULL, TRUE);
     if (g_hTab) InvalidateRect(g_hTab, NULL, TRUE);
+    menu_theme_apply();
+}
+
+/* Fond des barres/menus : suit le theme via SetMenuInfo */
+
+static void menu_theme_apply(void)
+{
+    MENUINFO mi;
+    HMENU mb;
+
+    if (!g_hMain || !g_hbrMenu) return;
+    mb = GetMenu(g_hMain);
+    if (!mb) return;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+    mi.hbrBack = g_hbrMenu;
+    SetMenuInfo(mb, &mi);
+    DrawMenuBar(g_hMain);
 }
 
 /* Onglets : dessin plat moderne + fond suit le theme */
@@ -2261,6 +2283,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (!g_hTab || !g_hTree || !g_hSplit || !g_hEdit) return -1;
 
         toolbar_create(h);
+        menu_theme_apply();
 
         SendMessageW(g_hTab, WM_SETFONT, (WPARAM)hf, TRUE);
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
