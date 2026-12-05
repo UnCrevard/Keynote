@@ -413,7 +413,7 @@ static void note_capture(void)
 /* Affiche une note dans l'editeur. */
 static void note_show(NOTE *n)
 {
-    if (n == g_curNote) return;
+    if (n && n == g_curNote) return;
     note_capture();
     g_curNote = n;
     g_loading = TRUE;
