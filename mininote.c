@@ -1640,13 +1640,9 @@ static void find_open(void)
 
 static void wrap_apply(void)
 {
-    if (g_wordWrap) {
-        SendMessageW(g_hEdit, EM_SETTARGETDEVICE, 0, 0);
-    } else {
-        HDC hdc = GetDC(g_hEdit);
-        SendMessageW(g_hEdit, EM_SETTARGETDEVICE, (WPARAM)hdc, 0);
-        ReleaseDC(g_hEdit, hdc);
-    }
+    /* 0,0 = wrap a la largeur de la fenetre ; 0,1 = pas de wrap */
+    SendMessageW(g_hEdit, EM_SETTARGETDEVICE, 0, g_wordWrap ? 0 : 1);
+    InvalidateRect(g_hEdit, NULL, TRUE);
 }
 
 /* ------------------------------------------------------------------ */
