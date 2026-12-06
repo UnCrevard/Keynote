@@ -721,45 +721,6 @@ void theme_apply(void)
     if (g_hMenuBar) InvalidateRect(g_hMenuBar, NULL, TRUE);
 }
 
-/* Onglets : dessin d'un item (custom draw) ; la largeur reste calculee
-   par le controle d'apres le texte, on ne change que les couleurs.      */
-static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
-{
-    WCHAR txt[128];
-    TCITEMW ti;
-    BOOL sel = TabCtrl_GetCurSel(htab) == i;
-    HFONT cf, of;
-    HBRUSH br;
-
-    cf = (HFONT)SendMessageW(htab, WM_GETFONT, 0, 0);
-    of = (HFONT)SelectObject(dc, (sel && g_hUiFontBold) ? g_hUiFontBold : cf);
-    FillRect(dc, &rc, g_hbrMain);
-    if (sel) {
-        RECT bar;
-        FillRect(dc, &rc, g_hbrTabSel);
-        bar = rc;
-        bar.top = bar.bottom - 4;
-        FillRect(dc, &bar, g_hbrAccent);
-    }
-    if (g_dragTree && g_dropBook == i) {
-        br = CreateSolidBrush(g_accent);
-        FrameRect(dc, &rc, br);
-        DeleteObject(br);
-    }
-    memset(&ti, 0, sizeof(ti));
-    ti.mask = TCIF_TEXT;
-    ti.pszText = txt;
-    ti.cchTextMax = 128;
-    txt[0] = 0;
-    if (TabCtrl_GetItem(htab, i, &ti)) {
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, sel ? (g_dark ? RGB(250, 250, 250) : RGB(0, 0, 0))
-                             : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
-        DrawTextW(dc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-    SelectObject(dc, of);
-}
-
 LRESULT CALLBACK tab_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -955,6 +916,45 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
 
 /* Glisser une note vers un autre onglet                                */
 static int g_dropBook = -1;
+
+/* Onglets : dessin d'un item (custom draw) ; la largeur reste calculee
+   par le controle d'apres le texte, on ne change que les couleurs.      */
+static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
+{
+    WCHAR txt[128];
+    TCITEMW ti;
+    BOOL sel = TabCtrl_GetCurSel(htab) == i;
+    HFONT cf, of;
+    HBRUSH br;
+
+    cf = (HFONT)SendMessageW(htab, WM_GETFONT, 0, 0);
+    of = (HFONT)SelectObject(dc, (sel && g_hUiFontBold) ? g_hUiFontBold : cf);
+    FillRect(dc, &rc, g_hbrMain);
+    if (sel) {
+        RECT bar;
+        FillRect(dc, &rc, g_hbrTabSel);
+        bar = rc;
+        bar.top = bar.bottom - 4;
+        FillRect(dc, &bar, g_hbrAccent);
+    }
+    if (g_dragTree && g_dropBook == i) {
+        br = CreateSolidBrush(g_accent);
+        FrameRect(dc, &rc, br);
+        DeleteObject(br);
+    }
+    memset(&ti, 0, sizeof(ti));
+    ti.mask = TCIF_TEXT;
+    ti.pszText = txt;
+    ti.cchTextMax = 128;
+    txt[0] = 0;
+    if (TabCtrl_GetItem(htab, i, &ti)) {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, sel ? (g_dark ? RGB(250, 250, 250) : RGB(0, 0, 0))
+                             : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
+        DrawTextW(dc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    SelectObject(dc, of);
+}
 
 /* Bulle flottante : titre de la note glissee                           */
 #define DRAGTIP_CLASS L"MiniNoteDragTip"
