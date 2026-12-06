@@ -22,11 +22,12 @@ else
     endif
 endif
 endif
-CFLAGS  ?= -O2 -s -Wall -Wextra -DUNICODE -D_UNICODE -municode -mwindows
+CFLAGS  ?= -O2 -Wall -Wextra -DUNICODE -D_UNICODE -municode -mwindows
+LDFLAGS ?= -s
 LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lole32 -ldwmapi
 
 mininote.exe: $(OBJS) resources.o
-	$(CC) $(CFLAGS) -o $@ $(OBJS) resources.o $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) resources.o $(LDLIBS)
 
 %.o: %.c mininote.h
 	$(CC) $(CFLAGS) -c -o $@ $<
