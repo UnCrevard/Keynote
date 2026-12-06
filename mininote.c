@@ -3683,18 +3683,36 @@ static void fmt_apply_back(COLORREF c)
 /* Ctrl+R : remet la selection au style et aux couleurs par defaut */
 static void fmt_reset(void)
 {
-    CHARFORMAT2W cf;
+    CHARFORMAT2W cf, def;
     PARAFORMAT pf;
+    COLORREF noteBg;
+
+    memset(&def, 0, sizeof(def));
+    def.cbSize = sizeof(def);
+    SendMessageW(g_hEdit, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&def);
 
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT |
         CFM_COLOR | CFM_BACKCOLOR;
-    cf.dwEffects = CFE_AUTOCOLOR | CFE_AUTOBACKCOLOR;
-    if (g_defFace[0]) {
-        cf.dwMask |= CFM_FACE | CFM_SIZE;
+    cf.dwEffects = def.dwEffects & (CFE_BOLD | CFE_ITALIC |
+        CFE_UNDERLINE | CFE_STRIKEOUT);
+    cf.crTextColor = (def.dwEffects & CFE_AUTOCOLOR) ? g_defText : def.crTextColor;
+    noteBg = (g_curNote && g_curNote->hasBg) ? g_curNote->bg : g_defBk;
+    cf.crBackColor = noteBg;
+    if (def.szFaceName[0]) {
+        cf.dwMask |= CFM_FACE;
+        lstrcpynW(cf.szFaceName, def.szFaceName, LF_FACESIZE);
+    } else if (g_defFace[0]) {
+        cf.dwMask |= CFM_FACE;
         lstrcpynW(cf.szFaceName, g_defFace, LF_FACESIZE);
-        cf.yHeight = (LONG)(g_defHeight ? g_defHeight : 220);
+    }
+    if (def.yHeight > 0) {
+        cf.dwMask |= CFM_SIZE;
+        cf.yHeight = def.yHeight;
+    } else if (g_defHeight) {
+        cf.dwMask |= CFM_SIZE;
+        cf.yHeight = (LONG)g_defHeight;
     }
     SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
 
