@@ -154,6 +154,7 @@ static WCHAR  g_menuTxt[MENUBAR_MAX][64];
 static int    g_nMenuPop, g_menuHot = -1, g_menuOpen = -1, g_menuTrack;
 static int    g_menuNext = -1;
 static HACCEL g_hAccel;
+static HHOOK  g_menuHook;
 static BOOK **g_books;
 static int    g_nBooks, g_curBook = -1;
 static NOTE  *g_curNote;
@@ -411,6 +412,39 @@ static void mru_add(const WCHAR *path)
     lstrcpynW(g_mru[0], path, MAX_PATH);
     mru_save();
     mru_update_menu();
+}
+
+/* Retire un fichier de la liste MRU */
+static void mru_remove(int idx)
+{
+    int j;
+
+    if (idx < 0 || idx >= g_nMru) return;
+    for (j = idx; j < g_nMru - 1; j++)
+        lstrcpynW(g_mru[j], g_mru[j + 1], MAX_PATH);
+    g_nMru--;
+    mru_save();
+    mru_update_menu();
+}
+
+/* Hook du menu : clic droit sur un element MRU = le retirer de la liste */
+static LRESULT CALLBACK mru_menu_hook(int code, WPARAM wp, LPARAM lp)
+{
+    const MSG *msg = (const MSG *)lp;
+
+    (void)wp;
+    if (code == MSGF_MENU && msg && msg->message == WM_RBUTTONUP) {
+        int idx = MenuItemFromPoint(NULL, g_hFileMenu, msg->pt);
+        if (idx >= 0) {
+            UINT id = GetMenuItemID(g_hFileMenu, idx);
+            if (id >= (UINT)IDM_MRU_FIRST && id < (UINT)(IDM_MRU_FIRST + MRU_MAX)) {
+                EndMenu();
+                mru_remove((int)(id - IDM_MRU_FIRST));
+                return 1;
+            }
+        }
+    }
+    return CallNextHookEx(g_menuHook, code, wp, lp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2084,6 +2118,8 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (i < 0) return 0;
         SetForegroundWindow(g_hMain);
         SetTimer(h, MENUTIMER, 50, NULL);
+        g_menuHook = SetWindowsHookExW(WH_MSGFILTER, mru_menu_hook, NULL,
+            GetCurrentThreadId());
         for (;;) {
             g_menuOpen = i;
             g_menuNext = -1;
@@ -2104,6 +2140,7 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             if (g_menuNext < 0) break;
             i = g_menuNext;
         }
+        if (g_menuHook) { UnhookWindowsHookEx(g_menuHook); g_menuHook = NULL; }
         KillTimer(h, MENUTIMER);
         return 0;
     }
@@ -2125,7 +2162,12 @@ static void menu_update_states(HMENU m)
 {
     BOOL bookOk = cur_book() != NULL;
     BOOL selOk = g_curNote != NULL;
+    int i;
 
+    for (i = 0; i < g_nMru; i++)
+        EnableMenuItem(m, IDM_MRU_FIRST + i,
+            GetFileAttributesW(g_mru[i]) != INVALID_FILE_ATTRIBUTES
+                ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, IDM_TAB_REN, bookOk ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, IDM_TAB_DEL, (bookOk && g_nBooks > 1) ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, IDM_NOTE_NEW, bookOk ? MF_ENABLED : MF_GRAYED);
