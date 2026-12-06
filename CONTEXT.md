@@ -1,0 +1,110 @@
+# Contexte projet — MiniNote
+
+Fichier de memo pour les sessions de developpement assiste : objectif, choix
+techniques, conventions et etat du projet. A mettre a jour apres chaque
+evolution majeure.
+
+## 1. Le projet
+
+MiniNote = application de prise de notes hierarchique pour Windows, en **C pur
+/ Win32** (inspiree de KeyNote). UI en **francais sans accents** (compatibilite
+encodage source). Le depot s'appelle `UnCrevard/Keynote`.
+
+- Onglets ; chaque onglet = un "book" contenant un arbre de notes ; chaque
+  note = du RTF (RichEdit `RICHEDIT50W` via Msftedit.dll).
+- Fonctions : styles (gras/italique/souligne/barre, encre/fond, police),
+  alignement, palette de presets, recherche/remplacer (note ou tout l'onglet),
+  MRU (20 fichiers, greyes si introuvables, clic droit = retirer), mode
+  sombre/clair (suivi systeme ou reglage), liens cliquables (clic + menu
+  contextuel), auto-indentation, duplicate ligne (Ctrl+D), word wrap
+  (Ctrl+W), lecture seule (note ou fichier), sauvegardes versionnees dans un
+  dossier choisi, import KeyNote 1.x/2.0 (.knt, formats GFKNT, non chiffre),
+  export/import d'onglet, drag & drop notes (dans l'arbre + vers un autre
+  onglet avec bulle de titre accrochee au curseur), owner-draw partout.
+
+## 2. Build et CI
+
+- **Makefile** : un objet par module. `mingw32-make` sous Windows (gcc+windres),
+  `make` sous Linux/macOS (cross-compile `x86_64-w64-mingw32-gcc`).
+  `CFLAGS` = compile uniquement ; `LDFLAGS` = `-s -municode -mwindows`
+  (link uniquement). Detecte l'OS automatiquement.
+- **CI** : `.github/workflows/build.yml` — ubuntu-latest + mingw-w64, make
+  cross-compile, artifact `mininote.exe` (push/PR/dispatch).
+- L'utilisateur compile localement (`mingw32-make clean && mingw32-make`) et
+  remonte les erreurs ; l'agent ne peut pas compiler du Win32 dans son sandbox
+  (verification par lecture + script d'equilibre d'accolades + la CI).
+
+## 3. Architecture (depuis le decoupage en modules)
+
+- `mininote.h` — includes, #defines, enums IDM_*/IDT_*/IDP_*, structures
+  (NOTE, BOOK avec treeBk/treeText, RTFBUF/INBUF/OUTBUF), 173+ prototypes,
+  externes des globals. Toute nouvelle globale : definition dans `app.c`
+  + `extern` dans le header.
+- `app.c` — noyau : globals, theme (theme_apply, brushes g_hbrMain/g_hbrMenu
+  unifies = bande neutre continue), fenetre principale, toolbar (boutons
+  owner-draw sous-classés pour hover/pressed arrondis, coche = liseret accent,
+  bulle de drag `DRAGTIP_CLASS`), layout, prompts, wWinMain.
+- `doc.c` — format .notes (KNT1/KNT2/KNT3), MRU, import/export, knt_import,
+  versionning, cmd_save/save_as, confirm_discard.
+- `edit.c` — editeur, liens, recherche/remplacer (RichEdit cache
+  `g_hFindEdit` pour les notes non affichees, case IDF_DOC « Dans tout
+  l'onglet »), palette, formatage fmt_*, clipboard, auto-indent.
+- `tree.c` — notes/arbre/onglets, drag & drop interne, stream RTF
+  (stream_in_cb/stream_out_cb), note_show/note_capture.
+- `menus.c` — barre de menus custom (owner-draw, hot tracking, hook
+  WH_MSGFILTER pour clic droit MRU), raccourcis.
+- `prefs.c` — reglages (boite de dialogue), fichier INI (`mininote.ini` a
+  cote de l'exe, PAS le registre), police UI/onglets/arbre, couleurs par
+  defaut notes/arbre, dossier de sauvegarde, dark mode.
+
+## 4. Formats de donnees
+
+- **`.notes`** (binaire) : magic `KNT1`/`KNT2`/`KNT3`. Par note : parentIdx
+  u32, titre UTF-8, flags u32 (bit1=expanded, bit2=ro, bit4/8=hasBg selon
+  version), rtfLen+RTF, bg u32 (fmt2+). `KNT3` ajoute treeBk/treeText u32
+  par book. Section `SET_MAGIC` (defBk, defText, treeBk, treeText).
+  Ecrire toujours en KNT3 ; lire les 3 versions.
+- **Import `.knt`** (KeyNote 1.6.5) : fichier texte GFKNT (`GFKNT 1`/`2`),
+  refuse si chiffre (`GFKNE`), notes importees en lecture seule (`n->ro`).
+- **`mininote.ini`** : tous les reglages (dossier courant de l'exe), dont
+  MRU, couleurs par defaut notes/arbre, police UI/onglets/arbre, dark mode
+  (-1 = suit le systeme), dossier de sauvegarde des versions (illimitees).
+
+## 5. Portee des styles (decisions)
+
+- Styles par defaut (encre/fond/police) : globaux, reglables via Parametres,
+  persists dans l'INI.
+- Fond de note et couleurs d'arbre : **par onglet** (stocke dans le .notes,
+  KNT3) ; fond de note individuel possible (`hasBg`).
+- Police/styles par segment : RTF par note ; `Ctrl+R` remet les defauts de la
+  note (encre `g_defText` explicite, jamais AUTOCOLOR).
+
+## 6. Conventions de code
+
+- Chaines FR **sans accents** ; helpers `xmalloc/xrealloc/xwcsdup` ; params
+  WndProc `w`/`l` ; pas de commentaires superflus (les commentaires existants
+  sont en FR).
+- IDs : menu Fichier IDM_*, toolbar IDT_* (IDT_PAL0..9 palette), IDF_FIND 520
+  → IDF_DOC 528 (recherche). Prochain libre : 529.
+- IDs ad-hoc menus contextuels : 9001/9002 (liens), 9201-9203 (arbre).
+- UI moderne : owner-draw + hover/pressed arrondis (tb_btn_proc, g_tbHot),
+  accent Windows (`ui_accent_color` via registre DWM), DWM dark titlebar,
+  SetWindowTheme DarkMode_* sur les controles.
+
+## 7. Workflow git (tous les deux)
+
+- L'utilisateur travaille **directement sur `main`** : chaque changement =
+  commit **une ligne, sans corps**, puis `git push origin main`.
+- Verifier avant commit : lecture attentive + equilibre d'accolades
+  (script Python mono-passe) + laisser la CI valider (elle compile avec
+  -Wall -Wextra : viser **zero warning**).
+- Apres push : surveiller la CI (`gh run watch`), corriger si rouge.
+
+## 8. Etat / reste a faire
+
+- Derniers ajouts : drag note vers autre onglet (bulle de titre suit le
+  curseur), Makefile nettoye, CI verte, toolbar modernisee.
+- Idees non faites : impression/export PDF, recherche multi-onglets,
+  undo sur l'arbre, liens inter-notes, auto-save periodique, chiffrement.
+- Tradeoffs connus : mnemoniques Alt perdus (menubar custom) ; menu Fermer
+  = effet Nouveau ; EM_CHARFROMPOS approximatif aux bords (gardes en place).
