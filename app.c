@@ -38,6 +38,10 @@ int    g_dropMode;
 
 int    g_treeWidth = 230;
 
+int    g_winX = CW_USEDEFAULT, g_winY = CW_USEDEFAULT;
+int    g_winW = 980, g_winH = 680;
+BOOL   g_winMax = FALSE;
+
 BOOL   g_wordWrap = TRUE;
 
 BOOL   g_autoIndent = TRUE;
@@ -721,6 +725,20 @@ void theme_apply(void)
     if (g_hMenuBar) InvalidateRect(g_hMenuBar, NULL, TRUE);
 }
 
+/* Sauvegarde la position/taille de la fenetre principale dans l'INI   */
+static void win_rect_save(void)
+{
+    WINDOWPLACEMENT wp;
+
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(g_hMain, &wp)) return;
+    prefs_put_uint(L"window", L"X",  (UINT)wp.rcNormalPosition.left);
+    prefs_put_uint(L"window", L"Y",  (UINT)wp.rcNormalPosition.top);
+    prefs_put_uint(L"window", L"CX", (UINT)(wp.rcNormalPosition.right - wp.rcNormalPosition.left));
+    prefs_put_uint(L"window", L"CY", (UINT)(wp.rcNormalPosition.bottom - wp.rcNormalPosition.top));
+    prefs_put_uint(L"window", L"Max", (wp.showCmd == SW_SHOWMAXIMIZED) ? 1 : 0);
+}
+
 LRESULT CALLBACK tab_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -1083,9 +1101,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_RAGGEDRIGHT,
             0, tabs_y(), rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
         if (g_hTab) {
+            FN_SETWINDOWTHEME swt = theme_set_window_theme();
             g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
                 (LONG_PTR)(INT_PTR)tab_proc);
             SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(8, 3));
+            if (swt) swt(g_hTab, L"", L"");   /* metriques classiques : largeur = texte + padding */
         }
 
         g_hTree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
@@ -1509,10 +1529,16 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         } else if (nm->hwndFrom == g_hTab) {
             if (nm->code == NM_CUSTOMDRAW) {
                 NMCUSTOMDRAW *ncd = (NMCUSTOMDRAW *)l;
-                if (ncd->dwDrawStage == CDDS_PREPAINT)
-                    SetWindowLongPtrW(h, DWLP_MSGRESULT, CDRF_NOTIFYITEMDRAW);
-                else if (ncd->dwDrawStage == CDDS_ITEMPREPAINT) {
-                    tab_item_paint(g_hTab, ncd->hdc, (int)ncd->dwItemSpec, ncd->rc);
+                if (ncd->dwDrawStage == CDDS_PREPAINT) {
+                    RECT rc;
+                    int i, n = TabCtrl_GetItemCount(g_hTab);
+                    GetClientRect(g_hTab, &rc);
+                    FillRect(ncd->hdc, &rc, g_hbrMain);
+                    for (i = 0; i < n; i++) {
+                        RECT ri;
+                        if (TabCtrl_GetItemRect(g_hTab, i, &ri))
+                            tab_item_paint(g_hTab, ncd->hdc, i, ri);
+                    }
                     SetWindowLongPtrW(h, DWLP_MSGRESULT, CDRF_SKIPDEFAULT);
                 } else
                     SetWindowLongPtrW(h, DWLP_MSGRESULT, CDRF_DODEFAULT);
@@ -1695,7 +1721,10 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         return 0;
 
     case WM_CLOSE:
-        if (confirm_discard()) DestroyWindow(h);
+        if (confirm_discard()) {
+            win_rect_save();
+            DestroyWindow(h);
+        }
         return 0;
 
     case WM_DESTROY:
@@ -1716,6 +1745,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
 
     g_hInst = hInst;
     (void)hPrev; (void)lpCmdLine;
+
+    CreateMutexW(NULL, TRUE, L"MiniNote.Instance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND prev = FindWindowW(MAIN_CLASS, NULL);
+        if (prev) {
+            if (IsIconic(prev)) ShowWindow(prev, SW_RESTORE);
+            SetForegroundWindow(prev);
+        }
+        return 0;
+    }
 
     {
         INITCOMMONCONTROLSEX icc;
@@ -1752,10 +1791,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     mru_load();
     theme_apply();
 
-    hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
-        WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 980, 680,
-        NULL, NULL, hInst, NULL);
+    if (g_winX != CW_USEDEFAULT && g_winW >= 200 && g_winH >= 150) {
+        RECT wr;
+        wr.left = g_winX; wr.top = g_winY;
+        wr.right = g_winX + g_winW; wr.bottom = g_winY + g_winH;
+        if (MonitorFromRect(&wr, MONITOR_DEFAULTTONULL))
+            hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
+                WS_OVERLAPPEDWINDOW,
+                g_winX, g_winY, g_winW, g_winH,
+                NULL, NULL, hInst, NULL);
+    }
+    if (!hMain)
+        hMain = CreateWindowExW(0, MAIN_CLASS, APP_NAME,
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 980, 680,
+            NULL, NULL, hInst, NULL);
     if (!hMain) return 1;
     g_hMain = hMain;
 
@@ -1770,7 +1820,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     if (g_nMru > 0 && GetFileAttributesW(g_mru[0]) != INVALID_FILE_ATTRIBUTES)
         doc_open_path(g_mru[0]);
     layout();
-    ShowWindow(hMain, nShow);
+    ShowWindow(hMain, g_winMax ? SW_SHOWMAXIMIZED : nShow);
     UpdateWindow(hMain);
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

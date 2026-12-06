@@ -334,6 +334,8 @@ extern BOOL   g_dirty, g_loading, g_treeLock, g_drag, g_promptOk, g_dragTree;
 extern NOTE  *g_dragNote, *g_dropNote;
 extern int    g_dropMode;
 extern int    g_treeWidth;
+extern int    g_winX, g_winY, g_winW, g_winH;
+extern BOOL   g_winMax;
 extern BOOL   g_wordWrap;
 extern BOOL   g_autoIndent;
 extern int    g_gap;

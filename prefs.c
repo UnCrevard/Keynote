@@ -448,11 +448,21 @@ void prefs_load(void)
     g_treeEffects = 0;
     g_backupDir[0] = 0;
     g_autoIndent = TRUE;
+    g_winX = CW_USEDEFAULT;
+    g_winY = CW_USEDEFAULT;
+    g_winW = 980;
+    g_winH = 680;
+    g_winMax = FALSE;
     g_darkMode = (int)prefs_get_uint(L"theme", L"DarkMode", 2);
     if (g_darkMode > 1) g_darkMode = -1;
     g_dark = (g_darkMode >= 0) ? g_darkMode : prefs_is_dark();
     g_autoNotes = prefs_get_uint(L"theme", L"AutoNotes", 1);
     g_autoTree = prefs_get_uint(L"theme", L"AutoTree", 1);
+    g_winX = (int)prefs_get_uint(L"window", L"X", (UINT)CW_USEDEFAULT);
+    g_winY = (int)prefs_get_uint(L"window", L"Y", (UINT)CW_USEDEFAULT);
+    g_winW = (int)prefs_get_uint(L"window", L"CX", 980);
+    g_winH = (int)prefs_get_uint(L"window", L"CY", 680);
+    g_winMax = prefs_get_uint(L"window", L"Max", 0) != 0;
     if (g_autoNotes) {
         g_defBk = g_dark ? RGB(30, 30, 30) : RGB(255, 255, 255);
         g_defText = g_dark ? RGB(220, 220, 220) : RGB(0, 0, 0);
