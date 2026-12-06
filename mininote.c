@@ -2139,8 +2139,7 @@ static void knt_import(const WCHAR *path)
         }
         if (line[0] == '#' && !inRTF) continue;
 
-        if (!inRTF && line[0] == '%' && (ll == 1 || line[1] == '+' ||
-            line[1] == '-' || line[1] == ':')) {
+        if (line[0] == '%' && (ll == 1 || line[1] == '+')) {
             if (cur) knt_flush_rtf(cur, &buf, plain);
             knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
             if (ll == 1 || line[1] != '+') {
@@ -2167,18 +2166,18 @@ static void knt_import(const WCHAR *path)
             continue;
         }
 
-        if (!inRTF && ll == 2 && line[0] == '%' && line[1] == '%') {
+        if (ll == 2 && line[0] == '%' && line[1] == '%') {
             if (cur) knt_flush_rtf(cur, &buf, plain);
             knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
             break;
         }
 
-        if (!inRTF && ll == 2 && line[0] == '%' && line[1] == ':') {
+        if (ll == 2 && line[0] == '%' && line[1] == ':') {
             inRTF = 1;
             continue;
         }
 
-        if (!inRTF && ll == 2 && line[0] == '%' && line[1] == '-') {
+        if (ll == 2 && line[0] == '%' && line[1] == '-') {
             if (cur) knt_flush_rtf(cur, &buf, plain);
             knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
             pend = note_new(L"Noeud");
