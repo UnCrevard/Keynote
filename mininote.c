@@ -2316,6 +2316,11 @@ static void knt_import(const WCHAR *path)
             } else if (key[0] == 'L' && key[1] == 'V' && pend) {
                 pendLvl = atoi(val);
                 if (pendLvl < 0) pendLvl = 0;
+            } else if (key[0] == 'N' && key[1] == 'D' && pend) {
+                WCHAR *w = knt_to_wide(val, vl);
+                free(pend->title);
+                pend->title = xwcsdup(w);
+                free(w);
             } else if (key[0] == 'N' && key[1] == 'F' && pend) {
                 if (vl > 6 && val[6] == '1') pend->expanded = TRUE;
             } else if (key[0] == 'F' && key[1] == 'L') {
