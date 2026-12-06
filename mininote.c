@@ -100,6 +100,7 @@ enum {
     IDM_TAB_EXPORT, IDM_TAB_IMPORT,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_NOTE_UP, IDM_NOTE_DOWN, IDM_NOTE_LEFT, IDM_NOTE_RIGHT,
+    IDM_NOTE_INK, IDM_NOTE_FONT, IDM_NOTE_BKG, IDM_NOTE_BGRESET,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
     IDM_FMT_RESET,
     IDM_VIEW_WRAP,
@@ -252,6 +253,9 @@ static void   toolbar_sync(void);
 static void   fmt_toggle(DWORD mask, DWORD effect);
 static void   fmt_color(void);
 static void   fmt_reset(void);
+static void   fmt_color_all(void);
+static void   fmt_font_all(void);
+static void   note_bg_pick(void);
 static void   fmt_font(void);
 static void   prefs_apply(void);
 static void   prefs_init_path(void);
@@ -2247,6 +2251,15 @@ static void edit_context_menu(void)
     AppendMenuW(m, MF_STRING, IDM_EDIT_DEL, L"Supprimer");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_EDIT_ALL, L"Tout selectionner");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_FMT_COLOR, L"Couleur de l'encre...");
+    AppendMenuW(m, MF_STRING, IDT_BKG, L"Fond du texte...");
+    AppendMenuW(m, MF_STRING, IDM_FMT_FONT, L"Police...");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_NOTE_INK, L"Encre de la note...");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_FONT, L"Police de la note...");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_BKG, L"Fond de la note...");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_BGRESET, L"Fond de la note par defaut");
     menu_update_states(m);
     SetForegroundWindow(g_hMain);
     cmd = TrackPopupMenu(m,
@@ -3205,6 +3218,15 @@ static void tree_context_menu(void)
     AppendMenuW(m, MF_STRING, IDM_NOTE_DOWN, L"Descendre");
     AppendMenuW(m, MF_STRING, IDM_NOTE_LEFT, L"Diminuer le niveau");
     AppendMenuW(m, MF_STRING, IDM_NOTE_RIGHT, L"Augmenter le niveau");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_NOTE_INK, L"Encre de la note...");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_FONT, L"Police de la note...");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_BKG, L"Fond de la note...");
+    AppendMenuW(m, MF_STRING, IDM_NOTE_BGRESET, L"Fond de la note par defaut");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, 9201, L"Fond de l'arbre...");
+    AppendMenuW(m, MF_STRING, 9202, L"Texte de l'arbre...");
+    AppendMenuW(m, MF_STRING, 9203, L"Police de l'arbre...");
     TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hMain, NULL);
     DestroyMenu(m);
 }
@@ -3724,6 +3746,78 @@ static void fmt_reset(void)
 
     g_dirty = TRUE;
     toolbar_sync();
+}
+
+/* Encre de toute la note (menu contextuel) */
+static void fmt_color_all(void)
+{
+    CHOOSECOLORW cc;
+    CHARFORMAT2W cf;
+
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g_hMain;
+    cc.rgbResult = g_lastInk;
+    cc.lpCustColors = g_custColors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR;
+    cf.crTextColor = cc.rgbResult;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+    g_lastInk = cc.rgbResult;
+    g_dirty = TRUE;
+    toolbar_sync();
+}
+
+/* Police de toute la note (garde gras/italique par segment) */
+static void fmt_font_all(void)
+{
+    LOGFONTW lf;
+    CHOOSEFONTW chf;
+    CHARFORMAT2W cf;
+    HDC hdc;
+    int dpi;
+
+    hdc = GetDC(NULL);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    ReleaseDC(NULL, hdc);
+    memset(&lf, 0, sizeof(lf));
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lf.lfHeight = -MulDiv(11, dpi, 72);
+    memset(&chf, 0, sizeof(chf));
+    chf.lStructSize = sizeof(chf);
+    chf.hwndOwner = g_hMain;
+    chf.lpLogFont = &lf;
+    chf.Flags = CF_SCREENFONTS | CF_EFFECTS | CF_SCALABLEONLY;
+    if (!ChooseFontW(&chf)) return;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_FACE | CFM_SIZE;
+    lstrcpynW(cf.szFaceName, lf.lfFaceName, LF_FACESIZE);
+    cf.yHeight = (LONG)MulDiv(-lf.lfHeight, 1440, dpi);
+    if (cf.yHeight <= 0) cf.yHeight = 220;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+    g_dirty = TRUE;
+    toolbar_sync();
+}
+
+/* Fond propre a la note courante (menu contextuel) */
+static void note_bg_pick(void)
+{
+    COLORREF c;
+
+    if (!g_curNote) return;
+    c = g_curNote->hasBg ? g_curNote->bg : g_defBk;
+    if (!prefs_pick_color(&c)) return;
+    g_curNote->hasBg = TRUE;
+    g_curNote->bg = c;
+    set_edit_bg(c);
+    g_dirty = TRUE;
+    update_title();
 }
 
 static void fmt_back_color(void)
@@ -4760,6 +4854,16 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_NOTE_DOWN: note_move(1); break;
         case IDM_NOTE_LEFT: note_move(2); break;
         case IDM_NOTE_RIGHT: note_move(3); break;
+        case IDM_NOTE_INK:  fmt_color_all(); break;
+        case IDM_NOTE_FONT: fmt_font_all(); break;
+        case IDM_NOTE_BKG:  note_bg_pick(); break;
+        case IDM_NOTE_BGRESET:
+            if (g_curNote) {
+                g_curNote->hasBg = FALSE;
+                set_edit_bg(g_defBk);
+                g_dirty = TRUE;
+            }
+            break;
         case IDM_FMT_BOLD:  fmt_toggle(CFM_BOLD, CFE_BOLD); break;
         case IDM_FMT_ITAL:  fmt_toggle(CFM_ITALIC, CFE_ITALIC); break;
         case IDM_FMT_UND:   fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
@@ -4806,6 +4910,25 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             fmt_apply_ink(g_palette[LOWORD(w) - IDT_PAL0]);
             break;
         case IDT_PALADD: palette_add_color(); break;
+        case 9201:
+            if (prefs_pick_color(&g_treeBk)) {
+                g_autoTree = 0;
+                tree_prefs_apply();
+                prefs_save();
+                g_dirty = TRUE;
+                update_title();
+            }
+            break;
+        case 9202:
+            if (prefs_pick_color(&g_treeText)) {
+                g_autoTree = 0;
+                tree_prefs_apply();
+                prefs_save();
+                g_dirty = TRUE;
+                update_title();
+            }
+            break;
+        case 9203: tree_prefs_font(); break;
         case IDM_TAB_EXPORT: tab_export(); break;
         case IDM_TAB_IMPORT: tab_import(); break;
         case IDM_PREF_DIALOG: settings_open(); break;
