@@ -1872,6 +1872,7 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 
             GetCursorPos(&pt);
             ScreenToClient(h, &pt);
+            if (pt.y < 0 || pt.y >= MENU_H) return 0;
             i = menubar_hit(pt.x);
             if (i >= 0 && i != g_menuOpen) {
                 g_menuNext = i;
@@ -4070,7 +4071,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     }
 
     case WM_SIZE:
-        layout();
+        if (wParam != SIZE_MINIMIZED) layout();
         return 0;
 
     case WM_ERASEBKGND: {
