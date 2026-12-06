@@ -881,7 +881,7 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
 
     tb_hot_colors(&hover, &pressc);
     press = (d->itemState & ODS_SELECTED) != 0;
-    hot = (g_tbHot == d->CtlID) && !press;
+    hot = (g_tbHot == (int)d->CtlID) && !press;
 
     br = CreateSolidBrush(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
     FillRect(d->hDC, &rc, br);
@@ -1312,7 +1312,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             br = CreateSolidBrush(g_palette[d->CtlID - IDT_PAL0]);
             FillRect(d->hDC, &rc3, br);
             DeleteObject(br);
-            framec = ((d->itemState & ODS_SELECTED) || g_tbHot == d->CtlID)
+            framec = ((d->itemState & ODS_SELECTED) || g_tbHot == (int)d->CtlID)
                 ? g_accent : (g_dark ? RGB(96, 96, 96) : RGB(160, 160, 160));
             br = CreateSolidBrush(framec);
             FrameRect(d->hDC, &rc3, br);
@@ -1327,7 +1327,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                                          : GetSysColor(COLOR_BTNFACE));
             FillRect(d->hDC, &d->rcItem, br);
             DeleteObject(br);
-            if ((d->itemState & ODS_SELECTED) || g_tbHot == d->CtlID) {
+            if ((d->itemState & ODS_SELECTED) || g_tbHot == (int)d->CtlID) {
                 br = CreateSolidBrush((d->itemState & ODS_SELECTED) ? pressc : hover);
                 FillRect(d->hDC, &d->rcItem, br);
                 DeleteObject(br);
@@ -1352,7 +1352,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         FillRect(d->hDC, &rc2, br);
         DeleteObject(br);
         {
-            COLORREF framec = ((d->itemState & ODS_SELECTED) || g_tbHot == d->CtlID)
+            COLORREF framec = ((d->itemState & ODS_SELECTED) || g_tbHot == (int)d->CtlID)
                 ? g_accent : (g_dark ? RGB(96, 96, 96) : RGB(120, 120, 120));
             br = CreateSolidBrush(framec);
             FrameRect(d->hDC, &rc2, br);
