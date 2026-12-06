@@ -13,17 +13,15 @@ ifeq ($(OS),Windows_NT)
     CC = gcc
     RC = windres
 else
-    ifeq ($(shell uname -s 2>/dev/null),Linux)
-        CC = x86_64-w64-mingw32-gcc
-        RC = x86_64-w64-mingw32-windres
-    else
-        CC = gcc
-        RC = windres
-    endif
+    CC = x86_64-w64-mingw32-gcc
+    RC = x86_64-w64-mingw32-windres
 endif
 endif
-CFLAGS  ?= -O2 -Wall -Wextra -DUNICODE -D_UNICODE -municode -mwindows
-LDFLAGS ?= -s
+
+# Compilation : optimisation + avertissements + chaines Unicode
+CFLAGS  ?= -O2 -Wall -Wextra -DUNICODE -D_UNICODE
+# Edition de liens : strip, point d'entree wWinMain, app GUI
+LDFLAGS ?= -s -municode -mwindows
 LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lole32 -ldwmapi
 
 mininote.exe: $(OBJS) resources.o
