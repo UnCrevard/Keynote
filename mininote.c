@@ -2061,6 +2061,17 @@ static void knt_link_pend(BOOK *bk, NOTE **pend, int *pendLvl,
     *pend = NULL;
 }
 
+static BOOL knt_has_id(const char *p, long n, const char *id)
+{
+    long i, il = (long)strlen(id);
+
+    if (n > 12) n = 12;
+    if (n < il) return FALSE;
+    for (i = 0; i + il <= n; i++)
+        if (memcmp(p + i, id, (size_t)il) == 0) return TRUE;
+    return FALSE;
+}
+
 static void knt_import(const WCHAR *path)
 {
     FILE *f = _wfopen(path, L"rb");
@@ -2092,17 +2103,17 @@ static void knt_import(const WCHAR *path)
         MessageBoxW(g_hMain, L"Fichier KeyNote invalide.", APP_NAME, MB_ICONERROR);
         return;
     }
-    if (memcmp(data, "GFKNE", 5) == 0) {
+    if (knt_has_id(data, sz, "GFKNE")) {
         free(data);
         MessageBoxW(g_hMain,
             L"Ce fichier KeyNote est chiffre : l'import n'est pas possible.",
             APP_NAME, MB_ICONWARNING);
         return;
     }
-    if (memcmp(data, "GFKNT", 5) != 0) {
+    if (!knt_has_id(data, sz, "GFKNT")) {
         free(data);
         MessageBoxW(g_hMain,
-            L"Seul le format KeyNote 1.x (GFKNT) est supporte.",
+            L"Ce fichier n'est pas au format KeyNote (.knt non chiffre).",
             APP_NAME, MB_ICONERROR);
         return;
     }
