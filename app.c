@@ -1052,7 +1052,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 
         g_hTree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS |
-            TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_EDITLABELS,
+            TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_EDITLABELS,
             0, client_y(), g_treeWidth, rc.bottom - client_y(),
             h, (HMENU)(INT_PTR)2, g_hInst, NULL);
 
