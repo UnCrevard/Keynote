@@ -4071,7 +4071,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     }
 
     case WM_SIZE:
-        if (wParam != SIZE_MINIMIZED) layout();
+        if (w != SIZE_MINIMIZED) layout();
         return 0;
 
     case WM_ERASEBKGND: {
