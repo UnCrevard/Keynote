@@ -2284,7 +2284,13 @@ static void cmd_open(void)
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
-    if (GetOpenFileNameW(&ofn)) doc_load_from(buf);
+    if (GetOpenFileNameW(&ofn)) {
+        int n = lstrlenW(buf);
+        if (n > 4 && lstrcmpiW(buf + n - 4, L".knt") == 0)
+            knt_import(buf);
+        else
+            doc_load_from(buf);
+    }
 }
 
 /* ------------------------------------------------------------------ */
