@@ -41,6 +41,7 @@
 #define MENUBAR_MAX  12
 #define MENUTIMER    1
 #define KNT_MAGIC   "KNT1"
+#define KNT_MAGIC2  "KNT2"
 #define SET_MAGIC   "SET1"
 #define MRU_MAX     20
 #define IDM_MRU_FIRST 300
@@ -113,6 +114,8 @@ typedef struct NOTE {
     UINT    rtfLen;
     BOOL    expanded;       /* etat d'expansion dans l'arbre          */
     BOOL    ro;             /* note en lecture seule (notes importees) */
+    BOOL    hasBg;          /* couleur de fond propre a la note        */
+    COLORREF bg;
     HTREEITEM hItem;
     LONG    selStart, selEnd; /* position du curseur dans l'editeur   */
 } NOTE;
@@ -524,6 +527,8 @@ static void note_show(NOTE *n)
         prefs_apply();
     }
     SendMessageW(g_hEdit, EM_SETREADONLY, (WPARAM)(n && n->ro), 0);
+    SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0,
+        (n && n->hasBg) ? n->bg : g_defBk);
     if (n) {
         CHARRANGE cr;
         cr.cpMin = n->selStart;
@@ -733,9 +738,11 @@ static void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
     ob_put(ob, utf, utfLen);
     free(utf);
 
-    ob_u32(ob, (UINT)((n->expanded ? 1u : 0u) | (n->ro ? 2u : 0u)));
+    ob_u32(ob, (UINT)((n->expanded ? 1u : 0u) | (n->ro ? 2u : 0u) |
+        (n->hasBg ? 8u : 0u)));
     ob_u32(ob, n->rtfLen);
     ob_put(ob, n->rtf, n->rtfLen);
+    ob_u32(ob, (UINT)n->bg);
 
     for (c = n->firstChild; c; c = c->next) ser_note(ob, c, idx, ctr);
 }
@@ -778,7 +785,7 @@ static BOOL doc_save_to(const WCHAR *path)
     if (g_curBook >= 0) tree_save_state();
 
     memset(&ob, 0, sizeof(ob));
-    ob_put(&ob, KNT_MAGIC, 4);
+    ob_put(&ob, KNT_MAGIC2, 4);
     ob_u32(&ob, (UINT)g_nBooks);
 
     for (i = 0; i < g_nBooks; i++) {
@@ -835,7 +842,7 @@ static BOOL doc_load_from(const WCHAR *path)
     UINT docSet[4];
     BOOL hasSet = FALSE;
     BOOK **books = NULL;
-    int nbooks = 0, ok = 1;
+    int nbooks = 0, ok = 1, fmt2 = 0;
 
     if (!f) {
         MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier.", APP_NAME, MB_ICONERROR);
@@ -850,7 +857,10 @@ static BOOL doc_load_from(const WCHAR *path)
     fclose(f);
 
     in.p = data; in.len = (size_t)sz; in.pos = 0;
-    if (in.len < 8 || memcmp(in.p, KNT_MAGIC, 4) != 0) goto bad;
+    if (in.len < 8 ||
+        (memcmp(in.p, KNT_MAGIC, 4) != 0 && memcmp(in.p, KNT_MAGIC2, 4) != 0))
+        goto bad;
+    fmt2 = (memcmp(in.p, KNT_MAGIC2, 4) == 0);
     in.pos = 4;
     if (!in_u32(&in, &nBooks) || nBooks == 0 || nBooks > 4096) goto bad;
 
@@ -896,6 +906,15 @@ static BOOL doc_load_from(const WCHAR *path)
                         n->rtf = xmalloc(rtfLen);
                         memcpy(n->rtf, rtf, rtfLen);
                         n->rtfLen = rtfLen;
+                    }
+                }
+
+                if (ok && fmt2) {
+                    UINT bgc = 0;
+                    if (!in_u32(&in, &bgc)) ok = 0;
+                    else if (flags & 8) {
+                        n->hasBg = TRUE;
+                        n->bg = (COLORREF)bgc;
                     }
                 }
 
@@ -2072,6 +2091,73 @@ static BOOL knt_has_id(const char *p, long n, const char *id)
     return FALSE;
 }
 
+static BOOL knt_color(const char *s, size_t len, COLORREF *out)
+{
+    static const struct { const char *name; COLORREF c; } named[] = {
+        { "clBlack", RGB(0,0,0) },       { "clMaroon", RGB(128,0,0) },
+        { "clGreen", RGB(0,128,0) },     { "clOlive", RGB(128,128,0) },
+        { "clNavy", RGB(0,0,128) },      { "clPurple", RGB(128,0,128) },
+        { "clTeal", RGB(0,128,128) },    { "clGray", RGB(128,128,128) },
+        { "clSilver", RGB(192,192,192) },{ "clRed", RGB(255,0,0) },
+        { "clLime", RGB(0,255,0) },      { "clYellow", RGB(255,255,0) },
+        { "clBlue", RGB(0,0,255) },      { "clFuchsia", RGB(255,0,255) },
+        { "clAqua", RGB(0,255,255) },    { "clWhite", RGB(255,255,255) },
+        { "clMoneyGreen", RGB(192,220,192) },
+        { "clSkyBlue", RGB(166,202,240) },
+        { "clCream", RGB(240,230,140) },
+        { "clMedGray", RGB(160,160,164) }
+    };
+    static const struct { const char *name; int sys; } sysc[] = {
+        { "clScrollBar", COLOR_SCROLLBAR },
+        { "clBackground", COLOR_BACKGROUND },
+        { "clActiveCaption", COLOR_ACTIVECAPTION },
+        { "clInactiveCaption", COLOR_INACTIVECAPTION },
+        { "clMenu", COLOR_MENU },
+        { "clWindow", COLOR_WINDOW },
+        { "clWindowFrame", COLOR_WINDOWFRAME },
+        { "clMenuText", COLOR_MENUTEXT },
+        { "clWindowText", COLOR_WINDOWTEXT },
+        { "clCaptionText", COLOR_CAPTIONTEXT },
+        { "clActiveBorder", COLOR_ACTIVEBORDER },
+        { "clInactiveBorder", COLOR_INACTIVEBORDER },
+        { "clAppWorkSpace", COLOR_APPWORKSPACE },
+        { "clHighlight", COLOR_HIGHLIGHT },
+        { "clHighlightText", COLOR_HIGHLIGHTTEXT },
+        { "clBtnFace", COLOR_BTNFACE },
+        { "clBtnShadow", COLOR_BTNSHADOW },
+        { "clGrayText", COLOR_GRAYTEXT },
+        { "clBtnText", COLOR_BTNTEXT },
+        { "clInactiveCaptionText", COLOR_INACTIVECAPTIONTEXT },
+        { "clBtnHighlight", COLOR_BTNHIGHLIGHT },
+        { "cl3DDkShadow", COLOR_3DDKSHADOW },
+        { "cl3DLight", COLOR_3DLIGHT },
+        { "clInfoText", COLOR_INFOTEXT },
+        { "clInfoBk", COLOR_INFOBK }
+    };
+    char buf[64];
+    size_t i;
+    unsigned long v;
+
+    if (!s || len == 0 || len >= sizeof(buf)) return FALSE;
+    memcpy(buf, s, len);
+    buf[len] = 0;
+    if (_stricmp(buf, "clNone") == 0 || _stricmp(buf, "clDefault") == 0)
+        return FALSE;
+    for (i = 0; i < sizeof(named) / sizeof(named[0]); i++)
+        if (_stricmp(buf, named[i].name) == 0) { *out = named[i].c; return TRUE; }
+    for (i = 0; i < sizeof(sysc) / sizeof(sysc[0]); i++)
+        if (_stricmp(buf, sysc[i].name) == 0) {
+            *out = GetSysColor(sysc[i].sys);
+            return TRUE;
+        }
+    if (buf[0] == '$')
+        v = strtoul(buf + 1, NULL, 16);
+    else
+        v = strtoul(buf, NULL, 10);
+    *out = RGB(v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF);
+    return TRUE;
+}
+
 static void knt_import(const WCHAR *path)
 {
     FILE *f = _wfopen(path, L"rb");
@@ -2080,7 +2166,7 @@ static void knt_import(const WCHAR *path)
     BOOK *bk = NULL;
     NOTE *cur = NULL, *pend = NULL, *lvl[64];
     int inTree = 0, inRTF = 0, plain = 0, maxLvl = -1;
-    int pendLvl = 0, nBooks0 = g_nBooks, i;
+    int pendLvl = 0, i;
     long sz;
     size_t pos, ls, le, ll;
     char line[8192];
@@ -2118,6 +2204,9 @@ static void knt_import(const WCHAR *path)
         return;
     }
     memset(lvl, 0, sizeof(lvl));
+
+    doc_clear();
+    g_file[0] = 0;
 
     pos = 0;
     while (pos < (size_t)sz) {
@@ -2231,6 +2320,18 @@ static void knt_import(const WCHAR *path)
                 if (vl > 6 && val[6] == '1') pend->expanded = TRUE;
             } else if (key[0] == 'F' && key[1] == 'L') {
                 plain = (vl > 5 && val[5] == '1');
+            } else if (key[0] == 'B' && key[1] == 'G' && cur) {
+                COLORREF c;
+                if (knt_color(val, vl, &c)) { cur->bg = c; cur->hasBg = TRUE; }
+            } else if (key[0] == 'B' && key[1] == 'C' && pend) {
+                COLORREF c;
+                if (knt_color(val, vl, &c)) { pend->bg = c; pend->hasBg = TRUE; }
+            } else if (key[0] == 'T' && key[1] == 'B') {
+                COLORREF c;
+                if (knt_color(val, vl, &c)) g_treeBk = c;
+            } else if (key[0] == 'T' && key[1] == 'C') {
+                COLORREF c;
+                if (knt_color(val, vl, &c)) g_treeText = c;
             }
         }
     }
@@ -2240,15 +2341,18 @@ static void knt_import(const WCHAR *path)
     free(buf.p);
     free(data);
 
-    if (g_nBooks == nBooks0) {
+    if (g_nBooks == 0) {
+        doc_new();
         MessageBoxW(g_hMain, L"Aucune note importee depuis ce fichier.",
             APP_NAME, MB_ICONWARNING);
         return;
     }
     tabs_rebuild();
-    g_curBook = nBooks0;
-    TabCtrl_SetCurSel(g_hTab, g_curBook);
+    g_curBook = 0;
+    TabCtrl_SetCurSel(g_hTab, 0);
+    tree_prefs_apply();
     tree_rebuild();
+    mru_add(path);
     g_dirty = TRUE;
     update_title();
 }
@@ -2270,6 +2374,17 @@ static void cmd_import(void)
     if (GetOpenFileNameW(&ofn)) knt_import(buf);
 }
 
+static BOOL doc_open_path(const WCHAR *path)
+{
+    int n = lstrlenW(path);
+
+    if (n > 4 && lstrcmpiW(path + n - 4, L".knt") == 0) {
+        knt_import(path);
+        return TRUE;
+    }
+    return doc_load_from(path);
+}
+
 static void cmd_open(void)
 {
     OPENFILENAMEW ofn;
@@ -2284,13 +2399,8 @@ static void cmd_open(void)
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
-    if (GetOpenFileNameW(&ofn)) {
-        int n = lstrlenW(buf);
-        if (n > 4 && lstrcmpiW(buf + n - 4, L".knt") == 0)
-            knt_import(buf);
-        else
-            doc_load_from(buf);
-    }
+    if (GetOpenFileNameW(&ofn))
+        doc_open_path(buf);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3983,7 +4093,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 WCHAR path[MAX_PATH];
                 if (idx < g_nMru && confirm_discard()) {
                     lstrcpynW(path, g_mru[idx], MAX_PATH);
-                    doc_load_from(path);
+                    doc_open_path(path);
                 }
             } else if (HIWORD(w) == EN_CHANGE && (HWND)l == g_hEdit && !g_loading) {
                 g_dirty = TRUE;
@@ -4355,7 +4465,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
 
     doc_new();
     if (g_nMru > 0 && GetFileAttributesW(g_mru[0]) != INVALID_FILE_ATTRIBUTES)
-        doc_load_from(g_mru[0]);
+        doc_open_path(g_mru[0]);
     layout();
     ShowWindow(hMain, nShow);
     UpdateWindow(hMain);
