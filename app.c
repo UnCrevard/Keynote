@@ -918,6 +918,93 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
 /* Glisser une note vers un autre onglet                                */
 static int g_dropBook = -1;
 
+/* Bulle flottante : titre de la note glissee                           */
+#define DRAGTIP_CLASS L"MiniNoteDragTip"
+static HWND g_dragTip;
+
+static LRESULT CALLBACK drag_tip_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        HFONT of, f;
+        HBRUSH br;
+
+        GetClientRect(h, &rc);
+        br = CreateSolidBrush(g_treeText);
+        FillRect(dc, &rc, br);
+        DeleteObject(br);
+        br = CreateSolidBrush(g_accent);
+        FrameRect(dc, &rc, br);
+        DeleteObject(br);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, g_treeBk);
+        f = g_hTreeFont ? g_hTreeFont : g_hUiFont;
+        of = (HFONT)SelectObject(dc, f);
+        DrawTextW(dc, g_dragNote ? g_dragNote->title : L"", -1, &rc,
+            DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
+        SelectObject(dc, of);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void drag_tip_create(void)
+{
+    static BOOL registered = FALSE;
+    WNDCLASSW wc;
+
+    if (!registered) {
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = drag_tip_proc;
+        wc.hInstance = g_hInst;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = NULL;
+        wc.lpszClassName = DRAGTIP_CLASS;
+        wc.style = CS_DROPSHADOW;
+        RegisterClassW(&wc);
+        registered = TRUE;
+    }
+    if (!g_dragTip)
+        g_dragTip = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            DRAGTIP_CLASS, NULL, WS_POPUP,
+            0, 0, 10, 10, g_hMain, NULL, g_hInst, NULL);
+}
+
+static void drag_tip_position(void)
+{
+    POINT pt;
+    HDC dc;
+    HFONT of, f;
+    SIZE sz;
+    int wdt;
+
+    if (!g_dragTip || !g_dragNote || !g_dragNote->title) return;
+    f = g_hTreeFont ? g_hTreeFont : g_hUiFont;
+    dc = GetDC(g_dragTip);
+    of = (HFONT)SelectObject(dc, f);
+    GetTextExtentPoint32W(dc, g_dragNote->title,
+        lstrlenW(g_dragNote->title), &sz);
+    SelectObject(dc, of);
+    ReleaseDC(g_dragTip, dc);
+    wdt = sz.cx + 14;
+    if (wdt > 320) wdt = 320;
+    GetCursorPos(&pt);
+    SetWindowPos(g_dragTip, HWND_TOPMOST,
+        pt.x + 14, pt.y + 18, wdt, sz.cy + 8,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+static void drag_tip_hide(void)
+{
+    if (g_dragTip) ShowWindow(g_dragTip, SW_HIDE);
+}
+
 static int tab_drop_hit(POINT pt)
 {
     TCHITTESTINFO tt;
@@ -1496,6 +1583,8 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 g_dropBook = -1;
                 TreeView_SetInsertMarkColor(g_hTree, g_accent);
                 SetCapture(h);
+                drag_tip_create();
+                drag_tip_position();
                 return 0;
             }
         }
@@ -1508,6 +1597,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             NOTE *t;
             RECT rc;
             POINT pt, mp;
+            drag_tip_position();
             pt.x = (short)LOWORD(l);
             pt.y = (short)HIWORD(l);
             mp = pt;
@@ -1547,6 +1637,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             g_dropMode = 0;
             g_dropBook = -1;
             ReleaseCapture();
+            drag_tip_hide();
             TreeView_SetInsertMark(g_hTree, NULL, FALSE);
             InvalidateRect(g_hTab, NULL, TRUE);
             if (db >= 0 && db != g_curBook) {
@@ -1584,6 +1675,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             g_dropNote = NULL;
             g_dropMode = 0;
             g_dropBook = -1;
+            drag_tip_hide();
             TreeView_SetInsertMark(g_hTree, NULL, FALSE);
             InvalidateRect(g_hTab, NULL, TRUE);
         }
