@@ -915,6 +915,29 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
 
 /* ------------------------------------------------------------------ */
 
+/* Glisser une note vers un autre onglet                                */
+static int g_dropBook = -1;
+
+static int tab_drop_hit(POINT pt)
+{
+    TCHITTESTINFO tt;
+    int idx;
+
+    if (!g_hTab || pt.y < tabs_y() || pt.y >= tabs_y() + TAB_H) return -1;
+    memset(&tt, 0, sizeof(tt));
+    tt.pt.x = pt.x;
+    tt.pt.y = pt.y - tabs_y();
+    idx = (int)SendMessageW(g_hTab, TCM_HITTEST, 0, (LPARAM)&tt);
+    return idx;
+}
+
+static void tab_drop_set(int idx)
+{
+    if (idx == g_dropBook) return;
+    if (g_dropBook >= 0 || idx >= 0) InvalidateRect(g_hTab, NULL, TRUE);
+    g_dropBook = idx;
+}
+
 /* Fenetre principale                                                  */
 LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 {
@@ -1290,6 +1313,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 bar.top = bar.bottom - 4;
                 FillRect(d->hDC, &bar, g_hbrAccent);
             }
+            if (g_dragTree && g_dropBook == (int)d->itemID) {
+                br = CreateSolidBrush(g_accent);
+                FrameRect(d->hDC, &rc3, br);
+                DeleteObject(br);
+            }
             memset(&ti, 0, sizeof(ti));
             ti.mask = TCIF_TEXT;
             ti.pszText = txt;
@@ -1465,6 +1493,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 g_dragNote = (NOTE *)ntv->itemNew.lParam;
                 g_dropNote = NULL;
                 g_dropMode = 0;
+                g_dropBook = -1;
                 TreeView_SetInsertMarkColor(g_hTree, g_accent);
                 SetCapture(h);
                 return 0;
@@ -1478,28 +1507,31 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             TVHITTESTINFO ht;
             NOTE *t;
             RECT rc;
-            POINT pt;
+            POINT pt, mp;
             pt.x = (short)LOWORD(l);
             pt.y = (short)HIWORD(l);
-            MapWindowPoints(h, g_hTree, &pt, 1);
+            mp = pt;
+            MapWindowPoints(h, g_hTree, &mp, 1);
             memset(&ht, 0, sizeof(ht));
-            ht.pt = pt;
+            ht.pt = mp;
             SendMessageW(g_hTree, TVM_HITTEST, 0, (LPARAM)&ht);
             t = tree_note_from_item(ht.hItem);
             if (t && t != g_dragNote && !note_in_subtree(g_dragNote, t)) {
                 g_dropNote = t;
+                tab_drop_set(-1);
                 if (!t->firstChild || t->expanded) {
                     g_dropMode = 0;
                     TreeView_SetInsertMark(g_hTree, NULL, FALSE);
                 } else {
                     TreeView_GetItemRect(g_hTree, ht.hItem, &rc, FALSE);
-                    g_dropMode = (pt.y > (rc.top + rc.bottom) / 2) ? 2 : 1;
+                    g_dropMode = (mp.y > (rc.top + rc.bottom) / 2) ? 2 : 1;
                     TreeView_SetInsertMark(g_hTree, ht.hItem, g_dropMode == 2);
                 }
             } else {
                 g_dropNote = NULL;
                 g_dropMode = 0;
                 TreeView_SetInsertMark(g_hTree, NULL, FALSE);
+                tab_drop_set(tab_drop_hit(pt));
             }
         }
         return 0;
@@ -1508,13 +1540,31 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (g_dragTree && g_dragNote) {
             NOTE *n = g_dragNote, *t = g_dropNote;
             int mode = g_dropMode;
+            int db = g_dropBook;
             g_dragTree = FALSE;
             g_dragNote = NULL;
             g_dropNote = NULL;
             g_dropMode = 0;
+            g_dropBook = -1;
             ReleaseCapture();
             TreeView_SetInsertMark(g_hTree, NULL, FALSE);
-            if (t && t != n && !note_in_subtree(n, t)) {
+            InvalidateRect(g_hTab, NULL, TRUE);
+            if (db >= 0 && db != g_curBook) {
+                BOOK *src = cur_book(), *dst = g_books[db];
+                NOTE *r;
+                if (src->sel == n || note_in_subtree(n, src->sel)) {
+                    r = n->prev ? n->prev : (n->next ? n->next : src->root.firstChild);
+                    src->sel = (r == n) ? NULL : r;
+                }
+                note_unlink(n);
+                note_link_child(&dst->root, n);
+                dst->sel = n;
+                g_dirty = TRUE;
+                update_title();
+                TabCtrl_SetCurSel(g_hTab, db);
+                g_curBook = db;
+                tree_rebuild();
+            } else if (t && t != n && !note_in_subtree(n, t)) {
                 note_unlink(n);
                 if (mode == 0) note_link_child(t, n);
                 else if (mode == 1) note_link_before(t, n);
@@ -1533,7 +1583,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             g_dragNote = NULL;
             g_dropNote = NULL;
             g_dropMode = 0;
+            g_dropBook = -1;
             TreeView_SetInsertMark(g_hTree, NULL, FALSE);
+            InvalidateRect(g_hTab, NULL, TRUE);
         }
         return 0;
 
