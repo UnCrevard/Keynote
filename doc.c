@@ -716,7 +716,7 @@ void knt_import(const WCHAR *path)
     BOOK *bk = NULL;
     NOTE *cur = NULL, *pend = NULL, *lvl[64];
     int inTree = 0, inRTF = 0, plain = 0, maxLvl = -1;
-    int pendLvl = 0, i;
+    int pendLvl = 0;
     long sz;
     size_t pos, ls, le, ll;
     char line[8192];
