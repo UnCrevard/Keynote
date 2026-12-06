@@ -4423,6 +4423,23 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             } else if (nm->code == NM_DBLCLK) {
                 note_rename();
                 return 1;
+            } else if (nm->code == NM_CUSTOMDRAW) {
+                NMTVCUSTOMDRAW *cd = (NMTVCUSTOMDRAW *)l;
+                if (cd->nmcd.dwDrawStage == CDDS_PREPAINT)
+                    return CDRF_NOTIFYITEMDRAW;
+                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                    TVITEMW ti;
+                    memset(&ti, 0, sizeof(ti));
+                    ti.mask = TVIF_PARAM;
+                    ti.hItem = (HTREEITEM)cd->nmcd.dwItemSpec;
+                    if (TreeView_GetItem(g_hTree, &ti) &&
+                        (NOTE *)ti.lParam == g_curNote) {
+                        cd->clrText = g_treeBk;
+                        cd->clrTextBk = g_treeText;
+                    }
+                    return CDRF_NEWFONT;
+                }
+                return CDRF_DODEFAULT;
             } else if (nm->code == TVN_BEGINDRAG) {
                 NMTREEVIEWW *ntv = (NMTREEVIEWW *)l;
                 g_dragTree = TRUE;
