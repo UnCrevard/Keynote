@@ -5150,9 +5150,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                     open_url(url);
                     return 1;
                 }
-                if (el->msg == WM_RBUTTONUP &&
-                    edit_range_text(&el->chrg, url, 2048)) {
-                    clipboard_copy_text(url);
+                if (el->msg == WM_RBUTTONUP) {
+                    edit_context_menu();
                     return 1;
                 }
             }
