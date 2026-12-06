@@ -29,13 +29,21 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 ### MinGW (recommande)
 
 ```sh
-x86_64-w64-mingw32-windres resources.rc -O coff -o resources.o
-x86_64-w64-mingw32-gcc -O2 -Wall -DUNICODE -D_UNICODE -municode -mwindows \
-    -o mininote.exe mininote.c resources.o -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -ldwmapi
+make
 ```
 
-ou simplement `make` (le Makefile utilise le cross-compilateur MinGW par defaut ;
-ajustez `CC` pour un MinGW natif sous Windows).
+Le Makefile choisit automatiquement le compilateur : `gcc` + `windres` sous
+Windows (MinGW/MSYS2, via `mingw32-make`), `x86_64-w64-mingw32-gcc` +
+`x86_64-w64-mingw32-windres` sous Linux/macOS (cross-compilation ; requiert le
+paquet `gcc-mingw-w64-x86-64`). Pour forcer un compilateur : `make CC=...`.
+
+Compilation manuelle : un objet par module (`app.c`, `doc.c`, `edit.c`,
+`tree.c`, `menus.c`, `prefs.c`, tous incluant `mininote.h`), plus `resources.o`,
+puis edition de liens avec `-lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lole32
+-ldwmapi`.
+
+La compilation est verifiee a chaque push par une GitHub Action
+(`.github/workflows/build.yml`), qui publie `mininote.exe` en artifact.
 
 ### MSVC (Visual Studio)
 
