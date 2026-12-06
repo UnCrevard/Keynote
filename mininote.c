@@ -42,6 +42,7 @@
 #define MENUTIMER    1
 #define KNT_MAGIC   "KNT1"
 #define KNT_MAGIC2  "KNT2"
+#define KNT_MAGIC3  "KNT3"
 #define SET_MAGIC   "SET1"
 #define MRU_MAX     20
 #define IDM_MRU_FIRST 300
@@ -135,6 +136,7 @@ typedef struct BOOK {
     WCHAR *name;
     NOTE   root;            /* sentinelle : root.firstChild = racines */
     NOTE  *sel;
+    COLORREF treeBk, treeText;  /* couleurs d'arbre propres a l'onglet  */
 } BOOK;
 
 typedef struct { BYTE *data; UINT len, cap; } RTFBUF;
@@ -489,6 +491,8 @@ static BOOK *book_new(const WCHAR *name)
     BOOK *b = xmalloc(sizeof(BOOK));
     memset(b, 0, sizeof(BOOK));
     b->name = xwcsdup(name);
+    b->treeBk = g_treeBk;
+    b->treeText = g_treeText;
     return b;
 }
 
@@ -503,6 +507,16 @@ static void book_free(BOOK *b)
 static BOOK *cur_book(void)
 {
     return (g_curBook >= 0 && g_curBook < g_nBooks) ? g_books[g_curBook] : NULL;
+}
+
+/* Ajuste les couleurs d'arbre : globals + onglet courant */
+static void tree_colors_set(COLORREF bk, COLORREF tx)
+{
+    BOOK *b = cur_book();
+
+    g_treeBk = bk;
+    g_treeText = tx;
+    if (b) { b->treeBk = bk; b->treeText = tx; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -648,6 +662,11 @@ static void tree_rebuild(void)
     BOOK *b = cur_book();
     HTREEITEM hSel = NULL;
 
+    if (b) {
+        g_treeBk = b->treeBk;
+        g_treeText = b->treeText;
+        tree_prefs_apply();
+    }
     note_capture();               /* fige le contenu de la note affichee */
     g_treeLock = TRUE;
     g_curNote = NULL;
@@ -832,7 +851,7 @@ static BOOL doc_save_to(const WCHAR *path)
     if (g_curBook >= 0) tree_save_state();
 
     memset(&ob, 0, sizeof(ob));
-    ob_put(&ob, KNT_MAGIC2, 4);
+    ob_put(&ob, KNT_MAGIC3, 4);
     ob_u32(&ob, (UINT)g_nBooks);
 
     for (i = 0; i < g_nBooks; i++) {
@@ -849,6 +868,8 @@ static BOOL doc_save_to(const WCHAR *path)
         cnt = (UINT)note_count(&b->root);
         ob_u32(&ob, cnt);
         for (n = b->root.firstChild; n; n = n->next) ser_note(&ob, n, NO_PARENT, &ctr);
+        ob_u32(&ob, (UINT)b->treeBk);
+        ob_u32(&ob, (UINT)b->treeText);
     }
 
     ob_put(&ob, SET_MAGIC, 4);
@@ -889,7 +910,7 @@ static BOOL doc_load_from(const WCHAR *path)
     UINT docSet[4];
     BOOL hasSet = FALSE;
     BOOK **books = NULL;
-    int nbooks = 0, ok = 1, fmt2 = 0;
+    int nbooks = 0, ok = 1, fmt2 = 0, fmt3 = 0;
 
     if (!f) {
         MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier.", APP_NAME, MB_ICONERROR);
@@ -905,9 +926,11 @@ static BOOL doc_load_from(const WCHAR *path)
 
     in.p = data; in.len = (size_t)sz; in.pos = 0;
     if (in.len < 8 ||
-        (memcmp(in.p, KNT_MAGIC, 4) != 0 && memcmp(in.p, KNT_MAGIC2, 4) != 0))
+        (memcmp(in.p, KNT_MAGIC, 4) != 0 && memcmp(in.p, KNT_MAGIC2, 4) != 0 &&
+         memcmp(in.p, KNT_MAGIC3, 4) != 0))
         goto bad;
-    fmt2 = (memcmp(in.p, KNT_MAGIC2, 4) == 0);
+    fmt2 = (memcmp(in.p, KNT_MAGIC, 4) != 0);
+    fmt3 = (memcmp(in.p, KNT_MAGIC3, 4) == 0);
     in.pos = 4;
     if (!in_u32(&in, &nBooks) || nBooks == 0 || nBooks > 4096) goto bad;
 
@@ -979,6 +1002,11 @@ static BOOL doc_load_from(const WCHAR *path)
             while (c) { next = c->next; note_free(c); c = next; }
             b->root.firstChild = b->root.lastChild = NULL;
         }
+        if (ok && fmt3) {
+            UINT cbk = 0, ctx = 0;
+            if (!in_u32(&in, &cbk) || !in_u32(&in, &ctx)) ok = 0;
+            else { b->treeBk = (COLORREF)cbk; b->treeText = (COLORREF)ctx; }
+        }
     }
 
     if (ok && in.len - in.pos >= 20 && memcmp(in.p + in.pos, SET_MAGIC, 4) == 0) {
@@ -1034,8 +1062,17 @@ static BOOL doc_load_from(const WCHAR *path)
     if (hasSet) {
         g_defBk = (COLORREF)docSet[0];
         g_defText = (COLORREF)docSet[1];
+    }
+    if (fmt3 && g_nBooks > 0) {
+        g_treeBk = g_books[0]->treeBk;
+        g_treeText = g_books[0]->treeText;
+    } else if (hasSet) {
         g_treeBk = (COLORREF)docSet[2];
         g_treeText = (COLORREF)docSet[3];
+        for (i = 0; i < (UINT)g_nBooks; i++) {
+            g_books[i]->treeBk = g_treeBk;
+            g_books[i]->treeText = g_treeText;
+        }
     }
 
     tabs_rebuild();
@@ -1080,7 +1117,7 @@ static void tab_export(void)
     if (!GetSaveFileNameW(&ofn)) return;
 
     memset(&ob, 0, sizeof(ob));
-    ob_put(&ob, KNT_MAGIC2, 4);
+    ob_put(&ob, KNT_MAGIC3, 4);
     ob_u32(&ob, 1);
     utf = wide_to_utf8(b->name, &utfLen);
     ob_u32(&ob, utfLen);
@@ -1090,6 +1127,8 @@ static void tab_export(void)
     ob_u32(&ob, cnt);
     for (n = b->root.firstChild; n; n = n->next)
         ser_note(&ob, n, NO_PARENT, &ctr);
+    ob_u32(&ob, (UINT)b->treeBk);
+    ob_u32(&ob, (UINT)b->treeText);
     ob_put(&ob, SET_MAGIC, 4);
     ob_u32(&ob, (UINT)g_defBk);
     ob_u32(&ob, (UINT)g_defText);
@@ -1324,6 +1363,7 @@ static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDP_TBK:
             if (prefs_pick_color(&g_treeBk)) {
                 g_autoTree = 0;
+                tree_colors_set(g_treeBk, g_treeText);
                 tree_prefs_apply();
                 prefs_save();
                 g_dirty = TRUE;
@@ -1333,6 +1373,7 @@ static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDP_TTXT:
             if (prefs_pick_color(&g_treeText)) {
                 g_autoTree = 0;
+                tree_colors_set(g_treeBk, g_treeText);
                 tree_prefs_apply();
                 prefs_save();
                 g_dirty = TRUE;
@@ -2833,10 +2874,10 @@ static void knt_import(const WCHAR *path)
                 if (knt_color(val, vl, &c)) { pend->bg = c; pend->hasBg = TRUE; }
             } else if (key[0] == 'T' && key[1] == 'B') {
                 COLORREF c;
-                if (knt_color(val, vl, &c)) g_treeBk = c;
+                if (knt_color(val, vl, &c)) { g_treeBk = c; bk->treeBk = c; }
             } else if (key[0] == 'T' && key[1] == 'C') {
                 COLORREF c;
-                if (knt_color(val, vl, &c)) g_treeText = c;
+                if (knt_color(val, vl, &c)) { g_treeText = c; bk->treeText = c; }
             }
         }
     }
@@ -3988,8 +4029,8 @@ static void theme_apply(void)
         g_defText = g_dark ? RGB(220, 220, 220) : RGB(0, 0, 0);
     }
     if (g_autoTree) {
-        g_treeBk = g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW);
-        g_treeText = g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT);
+        tree_colors_set(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW),
+            g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT));
     }
     if (!g_hTree || !g_hEdit) return;
     swt = theme_set_window_theme();
@@ -4580,8 +4621,8 @@ static void tab_prefs_reset(void)
 static void tree_prefs_reset(void)
 {
     g_autoTree = 1;
-    g_treeBk = g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW);
-    g_treeText = g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT);
+    tree_colors_set(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW),
+        g_dark ? RGB(200, 200, 200) : GetSysColor(COLOR_WINDOWTEXT));
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
@@ -4913,6 +4954,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case 9201:
             if (prefs_pick_color(&g_treeBk)) {
                 g_autoTree = 0;
+                tree_colors_set(g_treeBk, g_treeText);
                 tree_prefs_apply();
                 prefs_save();
                 g_dirty = TRUE;
@@ -4922,6 +4964,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case 9202:
             if (prefs_pick_color(&g_treeText)) {
                 g_autoTree = 0;
+                tree_colors_set(g_treeBk, g_treeText);
                 tree_prefs_apply();
                 prefs_save();
                 g_dirty = TRUE;
