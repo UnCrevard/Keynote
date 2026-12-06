@@ -238,6 +238,7 @@ static void   menu_popup(HMENU m, const WCHAR *txt);
 static void   fmt_sort_lines(void);
 static void   theme_apply(void);
 static HFONT  ui_menu_font(void);
+static void   menu_update_states(HMENU m);
 static void   build_menus(void);
 static void   build_accel(void);
 
@@ -1893,6 +1894,7 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             g_menuOpen = i;
             g_menuNext = -1;
             InvalidateRect(h, NULL, FALSE);
+            menu_update_states(g_menuPop[i]);
             pt.x = menubar_title_left(i);
             pt.y = MENU_H;
             ClientToScreen(h, &pt);
@@ -1921,6 +1923,51 @@ static LRESULT CALLBACK menubar_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 static HFONT ui_menu_font(void)
 {
     return g_hUiFont ? g_hUiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+}
+
+/* Etats (coches/gris) des items : applique juste avant l'ouverture du
+ * popup, car TPM_NONOTIFY empeche la reception de WM_INITMENUPOPUP */
+static void menu_update_states(HMENU m)
+{
+    BOOL bookOk = cur_book() != NULL;
+    BOOL selOk = g_curNote != NULL;
+
+    EnableMenuItem(m, IDM_TAB_REN, bookOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_TAB_DEL, (bookOk && g_nBooks > 1) ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_NEW, bookOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_SUB, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_REN, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_DEL, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_UP, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_DOWN, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_LEFT, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_NOTE_RIGHT, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_FMT_BOLD, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_FMT_ITAL, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_FMT_UND, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_FMT_COLOR, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
+    CheckMenuItem(m, IDM_VIEW_WRAP, g_wordWrap ? MF_CHECKED : MF_UNCHECKED);
+    EnableMenuItem(m, IDM_READONLY, g_curNote ? MF_ENABLED : MF_GRAYED);
+    CheckMenuItem(m, IDM_READONLY,
+        (g_curNote && g_curNote->ro) ? MF_CHECKED : MF_UNCHECKED);
+    if (g_hEdit) {
+        CHARRANGE cr;
+        BOOL hasSel;
+        SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+        hasSel = cr.cpMax > cr.cpMin;
+        EnableMenuItem(m, IDM_EDIT_UNDO,
+            SendMessageW(g_hEdit, EM_CANUNDO, 0, 0) ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_CUT,  hasSel ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_COPY, hasSel ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_DEL,  hasSel ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_PASTE,
+            SendMessageW(g_hEdit, EM_CANPASTE, 0, 0) ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_ALL, g_curNote ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_DUP, g_curNote ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_FIND, g_curNote ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem(m, IDM_EDIT_SORT, hasSel ? MF_ENABLED : MF_GRAYED);
+    }
 }
 
 static void build_menus(void)
@@ -4069,48 +4116,9 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         ((MINMAXINFO *)l)->ptMinTrackSize.y = 320;
         return 0;
 
-    case WM_INITMENUPOPUP: {
-        HMENU m = (HMENU)w;
-        BOOL bookOk = cur_book() != NULL;
-        BOOL selOk = g_curNote != NULL;
-        EnableMenuItem(m, IDM_TAB_REN, bookOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_TAB_DEL, (bookOk && g_nBooks > 1) ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_NEW, bookOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_SUB, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_REN, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_DEL, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_UP, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_DOWN, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_LEFT, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_NOTE_RIGHT, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_FMT_BOLD, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_FMT_ITAL, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_FMT_UND, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_FMT_COLOR, selOk ? MF_ENABLED : MF_GRAYED);
-        EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
-        CheckMenuItem(m, IDM_VIEW_WRAP, g_wordWrap ? MF_CHECKED : MF_UNCHECKED);
-        EnableMenuItem(m, IDM_READONLY, g_curNote ? MF_ENABLED : MF_GRAYED);
-        CheckMenuItem(m, IDM_READONLY,
-            (g_curNote && g_curNote->ro) ? MF_CHECKED : MF_UNCHECKED);
-        if (g_hEdit) {
-            CHARRANGE cr;
-            BOOL hasSel;
-            SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
-            hasSel = cr.cpMax > cr.cpMin;
-            EnableMenuItem(m, IDM_EDIT_UNDO,
-                SendMessageW(g_hEdit, EM_CANUNDO, 0, 0) ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_CUT,  hasSel ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_COPY, hasSel ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_DEL,  hasSel ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_PASTE,
-                SendMessageW(g_hEdit, EM_CANPASTE, 0, 0) ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_ALL, g_curNote ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_DUP, g_curNote ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_FIND, g_curNote ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(m, IDM_EDIT_SORT, hasSel ? MF_ENABLED : MF_GRAYED);
-        }
+    case WM_INITMENUPOPUP:
+        menu_update_states((HMENU)w);
         break;
-    }
 
     case WM_COMMAND:
         switch (LOWORD(w)) {
