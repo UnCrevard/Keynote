@@ -2182,13 +2182,16 @@ static BOOL edit_url_at(POINT pt, WCHAR *buf, int max)
     static const WCHAR *seps = L" \t\r\n<>\"()[]{}|";
     WCHAR win[640];
     TEXTRANGEW tr;
+    POINTL ptl;
     LRESULT total;
     int idx, from, len, c, s, e;
 
     if (!g_hEdit) return FALSE;
     total = SendMessageW(g_hEdit, WM_GETTEXTLENGTH, 0, 0);
-    idx = (int)SendMessageW(g_hEdit, EM_CHARFROMPOS, 0,
-        MAKELPARAM(pt.x, pt.y));
+    if (total <= 0) return FALSE;
+    ptl.x = pt.x;
+    ptl.y = pt.y;
+    idx = (int)SendMessageW(g_hEdit, EM_CHARFROMPOS, 0, (LPARAM)&ptl);
     if (idx < 0 || idx >= (int)total) return FALSE;
     from = idx - 300;
     if (from < 0) from = 0;
