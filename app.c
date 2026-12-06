@@ -1741,7 +1741,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
 {
     WNDCLASSW wc;
     MSG msg;
-    HWND hMain;
+    HWND hMain = NULL;
 
     g_hInst = hInst;
     (void)hPrev; (void)lpCmdLine;
@@ -1750,7 +1750,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nShow
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND prev = FindWindowW(MAIN_CLASS, NULL);
         if (prev) {
-            if (IsIconic(prev)) ShowWindow(prev, SW_RESTORE);
+            if (IsIconic(prev)) PostMessageW(prev, WM_SYSCOMMAND, SC_RESTORE, 0);
             SetForegroundWindow(prev);
         }
         return 0;
