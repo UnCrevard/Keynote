@@ -1042,7 +1042,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             0, 0, rc.right, MENU_H, h, (HMENU)(INT_PTR)9, g_hInst, NULL);
 
         g_hTab = CreateWindowExW(0, WC_TABCONTROLW, NULL,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_OWNERDRAWFIXED,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_OWNERDRAWVARIABLE,
             0, tabs_y(), rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
         if (g_hTab) {
             g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
