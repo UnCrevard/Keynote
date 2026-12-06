@@ -721,7 +721,45 @@ void theme_apply(void)
     if (g_hMenuBar) InvalidateRect(g_hMenuBar, NULL, TRUE);
 }
 
-/* Onglets : dessin plat moderne + fond suit le theme */
+/* Onglets : dessin d'un item (custom draw) ; la largeur reste calculee
+   par le controle d'apres le texte, on ne change que les couleurs.      */
+static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
+{
+    WCHAR txt[128];
+    TCITEMW ti;
+    BOOL sel = TabCtrl_GetCurSel(htab) == i;
+    HFONT cf, of;
+    HBRUSH br;
+
+    cf = (HFONT)SendMessageW(htab, WM_GETFONT, 0, 0);
+    of = (HFONT)SelectObject(dc, (sel && g_hUiFontBold) ? g_hUiFontBold : cf);
+    FillRect(dc, &rc, g_hbrMain);
+    if (sel) {
+        RECT bar;
+        FillRect(dc, &rc, g_hbrTabSel);
+        bar = rc;
+        bar.top = bar.bottom - 4;
+        FillRect(dc, &bar, g_hbrAccent);
+    }
+    if (g_dragTree && g_dropBook == i) {
+        br = CreateSolidBrush(g_accent);
+        FrameRect(dc, &rc, br);
+        DeleteObject(br);
+    }
+    memset(&ti, 0, sizeof(ti));
+    ti.mask = TCIF_TEXT;
+    ti.pszText = txt;
+    ti.cchTextMax = 128;
+    txt[0] = 0;
+    if (TabCtrl_GetItem(htab, i, &ti)) {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, sel ? (g_dark ? RGB(250, 250, 250) : RGB(0, 0, 0))
+                             : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
+        DrawTextW(dc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    SelectObject(dc, of);
+}
+
 LRESULT CALLBACK tab_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -1042,12 +1080,12 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             0, 0, rc.right, MENU_H, h, (HMENU)(INT_PTR)9, g_hInst, NULL);
 
         g_hTab = CreateWindowExW(0, WC_TABCONTROLW, NULL,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_OWNERDRAWVARIABLE,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
             0, tabs_y(), rc.right, TAB_H, h, (HMENU)(INT_PTR)1, g_hInst, NULL);
         if (g_hTab) {
             g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
                 (LONG_PTR)(INT_PTR)tab_proc);
-            SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(12, 3));
+            SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(8, 3));
         }
 
         g_hTree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
@@ -1384,41 +1422,6 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             SelectObject(d->hDC, of);
             return TRUE;
         }
-        if (d->CtlType == ODT_TAB) {
-            WCHAR txt[128];
-            TCITEMW ti;
-            BOOL sel = (d->itemState & ODS_SELECTED) != 0;
-            RECT rc3 = d->rcItem, bar;
-            HFONT cf, of;
-            cf = (HFONT)SendMessageW(d->hwndItem, WM_GETFONT, 0, 0);
-            of = (HFONT)SelectObject(d->hDC,
-                (sel && g_hUiFontBold) ? g_hUiFontBold : cf);
-            FillRect(d->hDC, &rc3, g_hbrMain);
-            if (sel) {
-                FillRect(d->hDC, &rc3, g_hbrTabSel);
-                bar = rc3;
-                bar.top = bar.bottom - 4;
-                FillRect(d->hDC, &bar, g_hbrAccent);
-            }
-            if (g_dragTree && g_dropBook == (int)d->itemID) {
-                br = CreateSolidBrush(g_accent);
-                FrameRect(d->hDC, &rc3, br);
-                DeleteObject(br);
-            }
-            memset(&ti, 0, sizeof(ti));
-            ti.mask = TCIF_TEXT;
-            ti.pszText = txt;
-            ti.cchTextMax = 128;
-            txt[0] = 0;
-            if (TabCtrl_GetItem(d->hwndItem, d->itemID, &ti)) {
-                SetBkMode(d->hDC, TRANSPARENT);
-                SetTextColor(d->hDC, sel ? (g_dark ? RGB(250, 250, 250) : RGB(0, 0, 0))
-                                         : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
-                DrawTextW(d->hDC, txt, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-            SelectObject(d->hDC, of);
-            return TRUE;
-        }
         if (d->CtlType != ODT_BUTTON) break;
         if (d->CtlID >= IDT_PAL0 && d->CtlID <= IDT_PAL9) {
             RECT rc3 = d->rcItem;
@@ -1504,7 +1507,17 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 }
             }
         } else if (nm->hwndFrom == g_hTab) {
-            if (nm->code == TCN_SELCHANGE) {
+            if (nm->code == NM_CUSTOMDRAW) {
+                NMCUSTOMDRAW *ncd = (NMCUSTOMDRAW *)l;
+                if (ncd->dwDrawStage == CDDS_PREPAINT)
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, CDRF_NOTIFYITEMDRAW);
+                else if (ncd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                    tab_item_paint(g_hTab, ncd->hdc, (int)ncd->dwItemSpec, ncd->rc);
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, CDRF_SKIPDEFAULT);
+                } else
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, CDRF_DODEFAULT);
+                return TRUE;
+            } else if (nm->code == TCN_SELCHANGE) {
                 int i = TabCtrl_GetCurSel(g_hTab);
                 if (i >= 0 && i != g_curBook) {
                     tree_save_state();
