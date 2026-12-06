@@ -86,7 +86,7 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
-    IDM_NEWDOC = 200, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
+    IDM_NEWDOC = 200, IDM_OPEN, IDM_IMPORT, IDM_SAVE, IDM_SAVEAS, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP, IDM_EDIT_FIND,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
@@ -112,6 +112,7 @@ typedef struct NOTE {
     BYTE   *rtf;            /* contenu RTF brut de la note            */
     UINT    rtfLen;
     BOOL    expanded;       /* etat d'expansion dans l'arbre          */
+    BOOL    ro;             /* note en lecture seule (notes importees) */
     HTREEITEM hItem;
     LONG    selStart, selEnd; /* position du curseur dans l'editeur   */
 } NOTE;
@@ -522,6 +523,7 @@ static void note_show(NOTE *n)
         SetWindowTextW(g_hEdit, L"");
         prefs_apply();
     }
+    SendMessageW(g_hEdit, EM_SETREADONLY, (WPARAM)(n && n->ro), 0);
     if (n) {
         CHARRANGE cr;
         cr.cpMin = n->selStart;
@@ -731,7 +733,7 @@ static void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
     ob_put(ob, utf, utfLen);
     free(utf);
 
-    ob_u32(ob, n->expanded ? 1u : 0u);
+    ob_u32(ob, (UINT)((n->expanded ? 1u : 0u) | (n->ro ? 2u : 0u)));
     ob_u32(ob, n->rtfLen);
     ob_put(ob, n->rtf, n->rtfLen);
 
@@ -887,7 +889,8 @@ static BOOL doc_load_from(const WCHAR *path)
 
                 if (!in_u32(&in, &flags)) ok = 0;
                 else {
-                    n->expanded = flags ? TRUE : FALSE;
+                    n->expanded = (flags & 1) ? TRUE : FALSE;
+                    n->ro = (flags & 2) ? TRUE : FALSE;
                     if (!in_u32(&in, &rtfLen) || !in_bytes(&in, &rtf, rtfLen)) ok = 0;
                     else if (rtfLen) {
                         n->rtf = xmalloc(rtfLen);
@@ -1863,6 +1866,7 @@ static void build_menus(void)
     m = CreatePopupMenu();
     menu_item(m, IDM_NEWDOC,  L"&Nouveau");
     menu_item(m, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
+    menu_item(m, IDM_IMPORT,  L"&Importer KeyNote (.knt)...");
     menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
     menu_popup(m, L"&Fichier");
@@ -1992,6 +1996,268 @@ static BOOL cmd_save(void)
 {
     if (!g_file[0]) return cmd_save_as();
     return doc_save_to(g_file);
+}
+
+/* ------------------------------------------------------------------ */
+/* Import ancien format KeyNote 1.x (.knt, fichier texte GFKNT)        */
+
+typedef struct { char *p; size_t len, cap; } KNTBUF;
+
+static void knt_buf_add(KNTBUF *b, const char *s, size_t n)
+{
+    if (b->len + n + 2 > b->cap) {
+        b->cap = (b->len + n + 2) * 2;
+        b->p = xrealloc(b->p, b->cap);
+    }
+    memcpy(b->p + b->len, s, n);
+    b->len += n;
+}
+
+static WCHAR *knt_to_wide(const char *s, size_t len)
+{
+    int n = MultiByteToWideChar(CP_ACP, 0, s, (int)len, NULL, 0);
+    WCHAR *w = xmalloc(((size_t)n + 1) * sizeof(WCHAR));
+    MultiByteToWideChar(CP_ACP, 0, s, (int)len, w, n);
+    w[n] = 0;
+    return w;
+}
+
+static void knt_flush_rtf(NOTE *n, KNTBUF *buf, int plain)
+{
+    free(n->rtf);
+    n->rtf = NULL;
+    n->rtfLen = 0;
+    if (buf->len) {
+        if (plain) {
+            static const char hdr[] =
+                "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fcharset0 Arial;}}\\fs20 ";
+            size_t hl = sizeof(hdr) - 1;
+            n->rtf = xmalloc(buf->len + hl + 1);
+            memcpy(n->rtf, hdr, hl);
+            memcpy(n->rtf + hl, buf->p, buf->len);
+            n->rtfLen = (UINT)(hl + buf->len);
+        } else {
+            n->rtf = xmalloc(buf->len);
+            memcpy(n->rtf, buf->p, buf->len);
+            n->rtfLen = (UINT)buf->len;
+        }
+    }
+    buf->len = 0;
+}
+
+static void knt_link_pend(BOOK *bk, NOTE **pend, int *pendLvl,
+    int *maxLvl, NOTE **lvl, KNTBUF *buf, int plain)
+{
+    int i;
+
+    if (!*pend || !bk) return;
+    knt_flush_rtf(*pend, buf, plain);
+    i = *pendLvl;
+    if (i > 63) i = 63;
+    if (i > *maxLvl + 1) i = *maxLvl + 1;
+    note_link_child(i == 0 || !lvl[i - 1] ? &bk->root : lvl[i - 1], *pend);
+    lvl[i] = *pend;
+    if (i > *maxLvl) *maxLvl = i;
+    *pend = NULL;
+}
+
+static void knt_import(const WCHAR *path)
+{
+    FILE *f = _wfopen(path, L"rb");
+    KNTBUF buf = { NULL, 0, 0 };
+    char *data = NULL;
+    BOOK *bk = NULL;
+    NOTE *cur = NULL, *pend = NULL, *lvl[64];
+    int inTree = 0, inRTF = 0, plain = 0, maxLvl = -1;
+    int pendLvl = 0, nBooks0 = g_nBooks, i;
+    long sz;
+    size_t pos, ls, le, ll;
+    char line[8192];
+
+    if (!f) {
+        MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier.", APP_NAME, MB_ICONERROR);
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz > 0) {
+        data = xmalloc((size_t)sz + 1);
+        if (fread(data, 1, (size_t)sz, f) != (size_t)sz) sz = 0;
+        data[sz] = 0;
+    }
+    fclose(f);
+    if (sz < 12) {
+        free(data);
+        MessageBoxW(g_hMain, L"Fichier KeyNote invalide.", APP_NAME, MB_ICONERROR);
+        return;
+    }
+    if (memcmp(data, "GFKNE", 5) == 0) {
+        free(data);
+        MessageBoxW(g_hMain,
+            L"Ce fichier KeyNote est chiffre : l'import n'est pas possible.",
+            APP_NAME, MB_ICONWARNING);
+        return;
+    }
+    if (memcmp(data, "GFKNT", 5) != 0) {
+        free(data);
+        MessageBoxW(g_hMain,
+            L"Seul le format KeyNote 1.x (GFKNT) est supporte.",
+            APP_NAME, MB_ICONERROR);
+        return;
+    }
+    memset(lvl, 0, sizeof(lvl));
+
+    pos = 0;
+    while (pos < (size_t)sz) {
+        const char *key, *val;
+
+        le = pos;
+        while (le < (size_t)sz && data[le] != '\n') le++;
+        ls = pos;
+        ll = le - ls;
+        if (ll && data[ls + ll - 1] == '\r') ll--;
+        if (ll >= sizeof(line)) ll = sizeof(line) - 1;
+        memcpy(line, data + ls, ll);
+        line[ll] = 0;
+        pos = le + 1;
+
+        if (ll == 0) {
+            if (inRTF) knt_buf_add(&buf, "\r\n", 2);
+            continue;
+        }
+        if (line[0] == '#' && !inRTF) continue;
+
+        if (!inRTF && line[0] == '%' && (ll == 1 || line[1] == '+' ||
+            line[1] == '-' || line[1] == ':')) {
+            if (cur) knt_flush_rtf(cur, &buf, plain);
+            knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
+            if (ll == 1 || line[1] != '+') {
+                inTree = 0;
+                bk = book_new(L"Import");
+                g_books = xrealloc(g_books,
+                    sizeof(BOOK *) * (size_t)(g_nBooks + 1));
+                g_books[g_nBooks++] = bk;
+                cur = note_new(L"Import");
+                cur->ro = TRUE;
+                note_link_child(&bk->root, cur);
+            } else {
+                inTree = 1;
+                bk = book_new(L"Import");
+                g_books = xrealloc(g_books,
+                    sizeof(BOOK *) * (size_t)(g_nBooks + 1));
+                g_books[g_nBooks++] = bk;
+                cur = NULL;
+                maxLvl = -1;
+                memset(lvl, 0, sizeof(lvl));
+            }
+            inRTF = 0;
+            plain = 0;
+            continue;
+        }
+
+        if (!inRTF && ll == 2 && line[0] == '%' && line[1] == '%') {
+            if (cur) knt_flush_rtf(cur, &buf, plain);
+            knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
+            break;
+        }
+
+        if (!inRTF && ll == 2 && line[0] == '%' && line[1] == ':') {
+            inRTF = 1;
+            continue;
+        }
+
+        if (!inRTF && ll == 2 && line[0] == '%' && line[1] == '-') {
+            if (cur) knt_flush_rtf(cur, &buf, plain);
+            knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
+            pend = note_new(L"Noeud");
+            pend->ro = TRUE;
+            pendLvl = 0;
+            inRTF = 0;
+            continue;
+        }
+
+        if (inRTF) {
+            if (plain) {
+                char esc[2 * sizeof(line) + 8];
+                size_t j, k = 0;
+                if (line[0] == ';') j = 1;
+                else j = 0;
+                for (; j < ll; j++) {
+                    if (line[j] == '\\' || line[j] == '{' || line[j] == '}')
+                        esc[k++] = '\\';
+                    esc[k++] = line[j];
+                }
+                esc[k++] = '\\';
+                esc[k++] = 'p';
+                esc[k++] = 'a';
+                esc[k++] = 'r';
+                knt_buf_add(&buf, esc, k);
+            } else {
+                knt_buf_add(&buf, line, ll);
+            }
+            knt_buf_add(&buf, "\r\n", 2);
+            continue;
+        }
+
+        if (line[2] == '=' && ll > 3 && bk) {
+            size_t vl = ll - 3;
+            key = line;
+            val = line + 3;
+
+            if (key[0] == 'N' && key[1] == 'N') {
+                WCHAR *w = knt_to_wide(val, vl);
+                free(bk->name);
+                bk->name = xwcsdup(w);
+                if (!inTree && cur) {
+                    free(cur->title);
+                    cur->title = xwcsdup(w);
+                }
+                free(w);
+            } else if (key[0] == 'L' && key[1] == 'V' && pend) {
+                pendLvl = atoi(val);
+                if (pendLvl < 0) pendLvl = 0;
+            } else if (key[0] == 'N' && key[1] == 'F' && pend) {
+                if (vl > 6 && val[6] == '1') pend->expanded = TRUE;
+            } else if (key[0] == 'F' && key[1] == 'L') {
+                plain = (vl > 5 && val[5] == '1');
+            }
+        }
+    }
+
+    if (cur) knt_flush_rtf(cur, &buf, plain);
+    knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
+    free(buf.p);
+    free(data);
+
+    if (g_nBooks == nBooks0) {
+        MessageBoxW(g_hMain, L"Aucune note importee depuis ce fichier.",
+            APP_NAME, MB_ICONWARNING);
+        return;
+    }
+    tabs_rebuild();
+    g_curBook = nBooks0;
+    TabCtrl_SetCurSel(g_hTab, g_curBook);
+    tree_rebuild();
+    g_dirty = TRUE;
+    update_title();
+}
+
+static void cmd_import(void)
+{
+    OPENFILENAMEW ofn;
+    WCHAR buf[MAX_PATH];
+
+    if (!confirm_discard()) return;
+    buf[0] = 0;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hMain;
+    ofn.lpstrFilter = L"Fichiers KeyNote (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0";
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (GetOpenFileNameW(&ofn)) knt_import(buf);
 }
 
 static void cmd_open(void)
@@ -3632,6 +3898,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         switch (LOWORD(w)) {
         case IDM_NEWDOC:   if (confirm_discard()) doc_new(); break;
         case IDM_OPEN:     cmd_open(); break;
+        case IDM_IMPORT:   cmd_import(); break;
         case IDM_SAVE:     cmd_save(); break;
         case IDM_SAVEAS:   cmd_save_as(); break;
         case IDM_EXIT:     SendMessageW(h, WM_CLOSE, 0, 0); break;
