@@ -2172,16 +2172,67 @@ static void open_url(const WCHAR *url)
     ShellExecuteW(g_hMain, L"open", full, NULL, NULL, SW_SHOWNORMAL);
 }
 
+/* Detecte une URL sous un point (coords client editeur) : token contigu
+ * sans espace, reconnaissant http/https/ftp/mailto ou www./ftp. */
+static BOOL edit_url_at(POINT pt, WCHAR *buf, int max)
+{
+    static const WCHAR *seps = L" \t\r\n<>\"()[]{}|";
+    WCHAR win[640];
+    TEXTRANGEW tr;
+    LRESULT total;
+    int idx, from, len, c, s, e;
+
+    if (!g_hEdit) return FALSE;
+    total = SendMessageW(g_hEdit, WM_GETTEXTLENGTH, 0, 0);
+    idx = (int)SendMessageW(g_hEdit, EM_CHARFROMPOS, 0,
+        MAKELPARAM(pt.x, pt.y));
+    if (idx < 0 || idx >= (int)total) return FALSE;
+    from = idx - 300;
+    if (from < 0) from = 0;
+    len = (int)total - from;
+    if (len > 600) len = 600;
+    if (idx < from || idx >= from + len) return FALSE;
+    tr.chrg.cpMin = from;
+    tr.chrg.cpMax = from + len;
+    tr.lpstrText = win;
+    win[0] = 0;
+    if (SendMessageW(g_hEdit, EM_GETTEXTRANGE, 0, (LPARAM)&tr) <= 0)
+        return FALSE;
+    c = idx - from;
+    s = c;
+    while (s > 0 && !wcschr(seps, win[s - 1])) s--;
+    e = c;
+    while (e < len && !wcschr(seps, win[e])) e++;
+    if (e <= s || e - s >= max) return FALSE;
+    memcpy(buf, win + s, (size_t)(e - s) * sizeof(WCHAR));
+    buf[e - s] = 0;
+    if (wcsnicmp(buf, L"http://", 7) && wcsnicmp(buf, L"https://", 8) &&
+        wcsnicmp(buf, L"ftp://", 6) && wcsnicmp(buf, L"mailto:", 7) &&
+        wcsnicmp(buf, L"www.", 4) && wcsnicmp(buf, L"ftp.", 4))
+        return FALSE;
+    return TRUE;
+}
+
 /* Menu contextuel de l'editeur (clic droit dans une note) */
 static void edit_context_menu(void)
 {
     HMENU m;
-    POINT pt;
+    POINT pt, ptc;
+    WCHAR url[2048];
+    BOOL onUrl;
     int cmd;
 
     if (!g_hEdit) return;
     GetCursorPos(&pt);
+    ptc = pt;
+    ScreenToClient(g_hEdit, &ptc);
+    onUrl = edit_url_at(ptc, url, 2048);
     m = CreatePopupMenu();
+    if (onUrl) {
+        AppendMenuW(m, MF_STRING, 9001, L"Ouvrir le lien");
+        AppendMenuW(m, MF_STRING, 9002, L"Copier le lien");
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    }
     AppendMenuW(m, MF_STRING, IDM_EDIT_UNDO, L"Annuler");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_EDIT_CUT, L"Couper");
@@ -2196,6 +2247,14 @@ static void edit_context_menu(void)
         TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
         pt.x, pt.y, 0, g_hMain, NULL);
     DestroyMenu(m);
+    if (cmd == 9001) {
+        open_url(url);
+        return;
+    }
+    if (cmd == 9002) {
+        clipboard_copy_text(url);
+        return;
+    }
     if (cmd)
         PostMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
 }
