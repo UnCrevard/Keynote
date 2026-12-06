@@ -75,6 +75,8 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define IDP_DARK    514
 #define IDP_DARKLBL 515
 #define IDP_GAP     516
+#define IDP_TABFONT 517
+#define IDP_TABRESET 518
 #define FIND_CLASS  L"MiniNoteFind"
 #define IDF_FIND    520
 #define IDF_REPL    521
@@ -85,6 +87,7 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define IDF_REPL1   526
 #define IDF_REPLALL 527
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
+#define NOTES_FILTER L"Fichiers MiniNote (*.notes)\0*.notes\0Tous les fichiers (*.*)\0*.*\0"
 
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_IMPORT, IDM_SAVE, IDM_SAVEAS,
@@ -92,6 +95,7 @@ enum {
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP, IDM_EDIT_FIND,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
+    IDM_TAB_EXPORT, IDM_TAB_IMPORT,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_NOTE_UP, IDM_NOTE_DOWN, IDM_NOTE_LEFT, IDM_NOTE_RIGHT,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
@@ -102,7 +106,9 @@ enum {
 
 enum {
     IDT_FONT = 110, IDT_SIZE, IDT_BOLD, IDT_ITAL, IDT_UND, IDT_STRIKE,
-    IDT_ALIGN_L, IDT_ALIGN_C, IDT_ALIGN_R, IDT_INK, IDT_BKG
+    IDT_ALIGN_L, IDT_ALIGN_C, IDT_ALIGN_R, IDT_INK, IDT_BKG,
+    IDT_PAL0, IDT_PAL1, IDT_PAL2, IDT_PAL3, IDT_PAL4,
+    IDT_PAL5, IDT_PAL6, IDT_PAL7, IDT_PAL8, IDT_PAL9
 };
 
 /* ------------------------------------------------------------------ */
@@ -153,6 +159,19 @@ static int    g_treeWidth = 230;
 static BOOL   g_wordWrap = TRUE;
 static BOOL   g_autoIndent = TRUE;
 static int    g_gap = 0;         /* espacement menu/toolbar/onglets/notes */
+static int    g_loadAppend = 0;  /* doc_load_from : ajouter au document */
+static WCHAR  g_tabFace[LF_FACESIZE];
+static UINT   g_tabHeight;       /* en twips, 0 = police UI */
+static DWORD  g_tabEffects;
+static HFONT  g_hTabFont;
+static HWND   g_hPalBtn[10];
+static COLORREF g_palette[10] = {
+    RGB(0, 0, 0),       RGB(255, 255, 255), RGB(224, 32, 32), RGB(32, 160, 32),
+    RGB(32, 64, 224),   RGB(240, 200, 0),   RGB(0, 160, 160), RGB(176, 32, 176),
+    RGB(0, 0, 0),       RGB(0, 0, 0)
+};
+static int    g_nPalette = 8;
+static COLORREF g_lastInk = RGB(0, 0, 0);
 static UINT   g_noteCounter;
 static COLORREF g_custColors[16];
 static WCHAR  g_promptText[256];
@@ -206,6 +225,19 @@ static BOOL   cmd_save_as(void);
 static void   tab_add(void);
 static void   tab_rename(void);
 static void   tab_delete(void);
+static void   tab_export(void);
+static void   tab_import(void);
+static void   tab_font_apply(void);
+static void   tab_prefs_font(void);
+static void   tab_prefs_reset(void);
+static void   edit_context_menu(void);
+static void   palette_apply(void);
+static void   palette_context_menu(int idx);
+static void   fmt_apply_ink(COLORREF c);
+static void   fmt_apply_back(COLORREF c);
+static void   clipboard_copy_text(const WCHAR *s);
+static BOOL   edit_range_text(const CHARRANGE *cr, WCHAR *buf, int max);
+static void   prefs_save(void);
 static void   note_add(BOOL asChild);
 static void   note_rename(void);
 static void   note_delete(void);
@@ -959,6 +991,28 @@ static BOOL doc_load_from(const WCHAR *path)
         return FALSE;
     }
 
+    if (g_loadAppend) {
+        int oldN = g_nBooks, k;
+        if (oldN > 0) {
+            g_books = xrealloc(g_books,
+                sizeof(BOOK *) * (size_t)(oldN + (int)nbooks));
+            for (k = 0; k < (int)nbooks; k++) g_books[oldN + k] = books[k];
+            free(books);
+            g_nBooks = oldN + (int)nbooks;
+            g_curBook = oldN;
+        } else {
+            g_books = books;
+            g_nBooks = (int)nbooks;
+            g_curBook = 0;
+        }
+        g_dirty = TRUE;
+        tabs_rebuild();
+        TabCtrl_SetCurSel(g_hTab, g_curBook);
+        tree_rebuild();
+        update_title();
+        return TRUE;
+    }
+
     doc_clear();
     g_books = books;
     g_nBooks = (int)nbooks;
@@ -985,6 +1039,87 @@ bad:
     free(data);
     MessageBoxW(g_hMain, L"Fichier invalide ou corrompu.", APP_NAME, MB_ICONERROR);
     return FALSE;
+}
+
+/* Exporte l'onglet courant dans un fichier .notes autonome */
+static void tab_export(void)
+{
+    BOOK *b = cur_book();
+    OPENFILENAMEW ofn;
+    WCHAR buf[MAX_PATH];
+    OUTBUF ob;
+    FILE *f;
+    UINT ctr = 0, cnt, utfLen;
+    char *utf;
+    NOTE *n;
+    BOOL ok;
+
+    if (!b) return;
+    buf[0] = 0;
+    _snwprintf(buf, MAX_PATH - 1, L"%s.notes", b->name);
+    buf[MAX_PATH - 1] = 0;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hMain;
+    ofn.lpstrFilter = NOTES_FILTER;
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"notes";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    if (!GetSaveFileNameW(&ofn)) return;
+
+    memset(&ob, 0, sizeof(ob));
+    ob_put(&ob, KNT_MAGIC2, 4);
+    ob_u32(&ob, 1);
+    utf = wide_to_utf8(b->name, &utfLen);
+    ob_u32(&ob, utfLen);
+    ob_put(&ob, utf, utfLen);
+    free(utf);
+    cnt = (UINT)note_count(&b->root);
+    ob_u32(&ob, cnt);
+    for (n = b->root.firstChild; n; n = n->next)
+        ser_note(&ob, n, NO_PARENT, &ctr);
+    ob_put(&ob, SET_MAGIC, 4);
+    ob_u32(&ob, (UINT)g_defBk);
+    ob_u32(&ob, (UINT)g_defText);
+    ob_u32(&ob, (UINT)g_treeBk);
+    ob_u32(&ob, (UINT)g_treeText);
+
+    f = _wfopen(buf, L"wb");
+    if (!f) {
+        free(ob.p);
+        MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier en ecriture.",
+            APP_NAME, MB_ICONERROR);
+        return;
+    }
+    ok = fwrite(ob.p, 1, ob.len, f) == ob.len;
+    ok = (fclose(f) == 0) && ok;
+    free(ob.p);
+    if (!ok)
+        MessageBoxW(g_hMain, L"Erreur d'ecriture sur le disque.",
+            APP_NAME, MB_ICONERROR);
+}
+
+/* Importe un fichier .notes comme nouveaux onglets du document courant */
+static void tab_import(void)
+{
+    OPENFILENAMEW ofn;
+    WCHAR buf[MAX_PATH];
+
+    buf[0] = 0;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hMain;
+    ofn.lpstrFilter = NOTES_FILTER;
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    if (!GetOpenFileNameW(&ofn)) return;
+    note_capture();
+    tree_save_state();
+    g_loadAppend = 1;
+    doc_load_from(buf);
+    g_loadAppend = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1195,6 +1330,8 @@ static LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             return 0;
         case IDP_TFONT:  tree_prefs_font(); return 0;
         case IDP_TRESET: tree_prefs_reset(); return 0;
+        case IDP_TABFONT:  tab_prefs_font(); return 0;
+        case IDP_TABRESET: tab_prefs_reset(); return 0;
         case IDP_BBROWSE: {
             BROWSEINFOW bi;
             LPITEMIDLIST pidl;
@@ -1321,7 +1458,7 @@ static void settings_open(void)
         registered = TRUE;
     }
 
-    rc.left = 0; rc.top = 0; rc.right = 450; rc.bottom = 600;
+    rc.left = 0; rc.top = 0; rc.right = 450; rc.bottom = 660;
     AdjustWindowRectEx(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
 
     g_hPrefs = CreateWindowExW(0, PREFS_CLASS, L"Parametres",
@@ -1412,9 +1549,13 @@ static void settings_open(void)
         }
         SendMessageW(c, CB_SETCURSEL, (WPARAM)sel, 0);
     }
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Police des onglets...",
+        WS_TABSTOP | BS_OWNERDRAW, 24, 530, 200, 28, IDP_TABFONT);
+    prefs_ctl(g_hPrefs, L"BUTTON", L"Reinitialiser",
+        WS_TABSTOP | BS_OWNERDRAW, 234, 530, 200, 28, IDP_TABRESET);
 
     prefs_ctl(g_hPrefs, L"BUTTON", L"Fermer",
-        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 528, 98, 30, IDCANCEL);
+        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 588, 98, 30, IDCANCEL);
 
     EnableWindow(g_hMain, FALSE);
     ShowWindow(g_hPrefs, SW_SHOW);
@@ -1968,6 +2109,149 @@ static void menu_update_states(HMENU m)
         EnableMenuItem(m, IDM_EDIT_DUP, g_curNote ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_EDIT_FIND, g_curNote ? MF_ENABLED : MF_GRAYED);
         EnableMenuItem(m, IDM_EDIT_SORT, hasSel ? MF_ENABLED : MF_GRAYED);
+    }
+}
+
+/* Copie une chaine dans le presse-papiers (CF_UNICODETEXT) */
+static void clipboard_copy_text(const WCHAR *s)
+{
+    int n = lstrlenW(s);
+    HGLOBAL g;
+    void *p;
+
+    if (n <= 0) return;
+    g = GlobalAlloc(GMEM_MOVEABLE, (size_t)(n + 1) * sizeof(WCHAR));
+    if (!g) return;
+    p = GlobalLock(g);
+    if (!p) { GlobalFree(g); return; }
+    memcpy(p, s, (size_t)(n + 1) * sizeof(WCHAR));
+    GlobalUnlock(g);
+    if (OpenClipboard(g_hMain)) {
+        EmptyClipboard();
+        SetClipboardData(CF_UNICODETEXT, g);
+        CloseClipboard();
+    } else {
+        GlobalFree(g);
+    }
+}
+
+/* Extrait le texte d'une plage de l'editeur */
+static BOOL edit_range_text(const CHARRANGE *cr, WCHAR *buf, int max)
+{
+    TEXTRANGEW tr;
+    int n;
+
+    if (!g_hEdit || !cr || cr->cpMax <= cr->cpMin) return FALSE;
+    n = cr->cpMax - cr->cpMin;
+    if (n >= max) n = max - 1;
+    tr.chrg.cpMin = cr->cpMin;
+    tr.chrg.cpMax = cr->cpMin + n;
+    tr.lpstrText = buf;
+    buf[0] = 0;
+    return SendMessageW(g_hEdit, EM_GETTEXTRANGE, 0, (LPARAM)&tr) > 0;
+}
+
+/* Ouvre une URL dans le navigateur par defaut */
+static void open_url(const WCHAR *url)
+{
+    WCHAR full[2080];
+
+    if (!url[0]) return;
+    if (wcsnicmp(url, L"http://", 7) && wcsnicmp(url, L"https://", 8) &&
+        wcsnicmp(url, L"mailto:", 7) && wcsnicmp(url, L"ftp://", 6) &&
+        wcsnicmp(url, L"file://", 7))
+        _snwprintf(full, 2080, L"http://%s", url);
+    else
+        _snwprintf(full, 2080, L"%s", url);
+    full[2079] = 0;
+    ShellExecuteW(g_hMain, L"open", full, NULL, NULL, SW_SHOWNORMAL);
+}
+
+/* Menu contextuel de l'editeur (clic droit dans une note) */
+static void edit_context_menu(void)
+{
+    HMENU m;
+    POINT pt;
+    int cmd;
+
+    if (!g_hEdit) return;
+    GetCursorPos(&pt);
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_EDIT_UNDO, L"Annuler");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_EDIT_CUT, L"Couper");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_COPY, L"Copier");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_PASTE, L"Coller");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_DEL, L"Supprimer");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_EDIT_ALL, L"Tout selectionner");
+    menu_update_states(m);
+    SetForegroundWindow(g_hMain);
+    cmd = TrackPopupMenu(m,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x, pt.y, 0, g_hMain, NULL);
+    DestroyMenu(m);
+    if (cmd)
+        PostMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+}
+
+/* Rend visibles les gouttes de la palette configurees */
+static void palette_apply(void)
+{
+    int i;
+
+    for (i = 0; i < 10; i++) {
+        if (!g_hPalBtn[i]) continue;
+        ShowWindow(g_hPalBtn[i], (i < g_nPalette) ? SW_SHOWNOACTIVATE : SW_HIDE);
+        InvalidateRect(g_hPalBtn[i], NULL, TRUE);
+    }
+}
+
+static BOOL palette_has(COLORREF c)
+{
+    int i;
+    for (i = 0; i < g_nPalette; i++)
+        if (g_palette[i] == c) return TRUE;
+    return FALSE;
+}
+
+/* Menu contextuel d'une goutte de la palette de la barre d'outils */
+static void palette_context_menu(int idx)
+{
+    HMENU m;
+    POINT pt;
+    int cmd;
+
+    if (idx < 0 || idx >= 10 || idx >= g_nPalette) return;
+    GetCursorPos(&pt);
+    m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, 1, L"Appliquer comme encre");
+    AppendMenuW(m, MF_STRING, 2, L"Appliquer comme fond");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING | ((g_nPalette < 10 && !palette_has(g_lastInk))
+        ? 0 : MF_GRAYED), 3, L"Ajouter la couleur encre actuelle");
+    AppendMenuW(m, MF_STRING, 4, L"Supprimer");
+    SetForegroundWindow(g_hMain);
+    cmd = TrackPopupMenu(m,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x, pt.y, 0, g_hMain, NULL);
+    DestroyMenu(m);
+    switch (cmd) {
+    case 1: fmt_apply_ink(g_palette[idx]); break;
+    case 2: fmt_apply_back(g_palette[idx]); break;
+    case 3:
+        g_palette[g_nPalette++] = g_lastInk;
+        palette_apply();
+        prefs_save();
+        break;
+    case 4: {
+        int k;
+        for (k = idx; k < g_nPalette - 1; k++) g_palette[k] = g_palette[k + 1];
+        g_nPalette--;
+        palette_apply();
+        prefs_save();
+        break;
+    }
     }
 }
 
@@ -2616,6 +2900,9 @@ static void tab_context_menu(void)
     AppendMenuW(m, MF_STRING, IDM_TAB_REN, L"Renommer");
     AppendMenuW(m, MF_STRING | (g_nBooks > 1 ? 0 : MF_GRAYED),
         IDM_TAB_DEL, L"Supprimer");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_TAB_EXPORT, L"Exporter l'onglet...");
+    AppendMenuW(m, MF_STRING, IDM_TAB_IMPORT, L"Importer un onglet...");
     SetForegroundWindow(g_hMain);
     TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hMain, NULL);
     DestroyMenu(m);
@@ -2849,7 +3136,7 @@ static int client_y(void) { return tabs_y() + TAB_H + g_gap; }
 
 static void toolbar_reposition(void)
 {
-    HWND list[11];
+    HWND list[21];
     int i, y = tool_y();
 
     list[0] = g_hFontCombo; list[1] = g_hSizeCombo;
@@ -2857,7 +3144,8 @@ static void toolbar_reposition(void)
     list[4] = g_hUndBtn;    list[5] = g_hStrikeBtn;
     list[6] = g_hAlignL;    list[7] = g_hAlignC;  list[8] = g_hAlignR;
     list[9] = g_hInkBtn;    list[10] = g_hBkgBtn;
-    for (i = 0; i < 11; i++) {
+    for (i = 0; i < 10; i++) list[11 + i] = g_hPalBtn[i];
+    for (i = 0; i < 21; i++) {
         RECT rc;
         POINT pt;
         if (!list[i]) continue;
@@ -2920,6 +3208,14 @@ static void toolbar_create(HWND parent)
     g_hBkgBtn = CreateWindowExW(0, L"BUTTON", L"F",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         546, tool_y(), 46, 22, parent, (HMENU)(INT_PTR)IDT_BKG, g_hInst, NULL);
+
+    for (i = 0; i < 10; i++) {
+        g_hPalBtn[i] = CreateWindowExW(0, L"BUTTON", L"",
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+            604 + i * 20, tool_y(), 16, 22, parent,
+            (HMENU)(INT_PTR)(IDT_PAL0 + i), g_hInst, NULL);
+    }
+    palette_apply();
 
     hdc = GetDC(NULL);
     memset(&lf, 0, sizeof(lf));
@@ -3235,6 +3531,36 @@ static void fmt_color(void)
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_COLOR;
     cf.crTextColor = cc.rgbResult;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    g_lastInk = cc.rgbResult;
+    g_dirty = TRUE;
+    toolbar_sync();
+}
+
+/* Applique une couleur d'encre directe (palette de la barre d'outils) */
+static void fmt_apply_ink(COLORREF c)
+{
+    CHARFORMAT2W cf;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR;
+    cf.crTextColor = c;
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    g_lastInk = c;
+    g_dirty = TRUE;
+    toolbar_sync();
+}
+
+/* Applique une couleur de fond de selection directe */
+static void fmt_apply_back(COLORREF c)
+{
+    CHARFORMAT2W cf;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_BACKCOLOR;
+    cf.crBackColor = c;
     SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     g_dirty = TRUE;
     toolbar_sync();
@@ -3583,6 +3909,18 @@ static void prefs_save(void)
     WritePrivateProfileStringW(L"tree", L"FontFace", g_treeFace, g_iniPath);
     prefs_put_uint(L"tree", L"FontHeight",  g_treeHeight);
     prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
+    WritePrivateProfileStringW(L"tab", L"FontFace", g_tabFace, g_iniPath);
+    prefs_put_uint(L"tab", L"FontHeight",  g_tabHeight);
+    prefs_put_uint(L"tab", L"FontEffects", g_tabEffects);
+    prefs_put_uint(L"palette", L"Count", (UINT)g_nPalette);
+    {
+        WCHAR key[8];
+        int i;
+        for (i = 0; i < 10; i++) {
+            swprintf(key, 8, L"C%d", i);
+            prefs_put_color(L"palette", key, g_palette[i]);
+        }
+    }
     WritePrivateProfileStringW(L"ui", L"FontFace", g_uiFace, g_iniPath);
     prefs_put_uint(L"ui", L"FontPts", g_uiPts);
     prefs_put_uint(L"ui", L"Gap", (UINT)g_gap);
@@ -3648,6 +3986,27 @@ static void prefs_load(void)
     g_treeHeight = prefs_get_uint(L"tree", L"FontHeight", 0);
     g_treeEffects = prefs_get_uint(L"tree", L"FontEffects", 0);
     prefs_get_str(L"tree", L"FontFace", g_treeFace);
+    g_tabHeight = prefs_get_uint(L"tab", L"FontHeight", 0);
+    g_tabEffects = prefs_get_uint(L"tab", L"FontEffects", 0);
+    prefs_get_str(L"tab", L"FontFace", g_tabFace);
+    {
+        static const COLORREF defPal[10] = {
+            RGB(0, 0, 0),       RGB(255, 255, 255), RGB(224, 32, 32),
+            RGB(32, 160, 32),   RGB(32, 64, 224),   RGB(240, 200, 0),
+            RGB(0, 160, 160),   RGB(176, 32, 176),  RGB(0, 0, 0),
+            RGB(0, 0, 0)
+        };
+        WCHAR key[8];
+        int i, n;
+        n = (int)prefs_get_uint(L"palette", L"Count", 8);
+        if (n < 0) n = 0;
+        if (n > 10) n = 10;
+        for (i = 0; i < 10; i++) {
+            swprintf(key, 8, L"C%d", i);
+            g_palette[i] = prefs_get_color(L"palette", key, defPal[i]);
+        }
+        g_nPalette = n;
+    }
     prefs_get_str(L"ui", L"FontFace", g_uiFace);
     g_uiPts = prefs_get_uint(L"ui", L"FontPts", 0);
     if (g_uiPts > 72) g_uiPts = 72;
@@ -3746,7 +4105,7 @@ static void ui_font_refresh(void)
     if (g_hUiFontBold != oldb && oldb) DeleteObject(oldb);
 
     if (!g_hTab) return;
-    SendMessageW(g_hTab, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
+    tab_font_apply();
     SendMessageW(g_hFontCombo, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
     SendMessageW(g_hSizeCombo, WM_SETFONT, (WPARAM)g_hUiFont, TRUE);
     toolbar_combo_fit(g_hFontCombo);
@@ -3819,6 +4178,34 @@ static void prefs_reset(void)
 
 /* Style de l'arbre (TreeView)                                        */
 
+/* Police des onglets : propre ou police UI par defaut */
+static void tab_font_apply(void)
+{
+    LOGFONTW lf;
+    HDC hdc;
+    int dpi;
+
+    if (!g_hTab) return;
+    if (g_hTabFont) { DeleteObject(g_hTabFont); g_hTabFont = NULL; }
+    if (g_tabFace[0]) {
+        hdc = GetDC(NULL);
+        dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+        ReleaseDC(NULL, hdc);
+        memset(&lf, 0, sizeof(lf));
+        lf.lfHeight = g_tabHeight
+            ? -MulDiv((LONG)g_tabHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+        lf.lfWeight = (g_tabEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+        lf.lfItalic = (g_tabEffects & CFE_ITALIC) ? TRUE : FALSE;
+        lf.lfUnderline = (g_tabEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+        lf.lfStrikeOut = (g_tabEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW(lf.lfFaceName, g_tabFace, LF_FACESIZE);
+        g_hTabFont = CreateFontIndirectW(&lf);
+    }
+    SendMessageW(g_hTab, WM_SETFONT,
+        (WPARAM)(g_hTabFont ? g_hTabFont : g_hUiFont), TRUE);
+}
+
 static void tree_prefs_apply(void)
 {
     LOGFONTW lf;
@@ -3884,6 +4271,55 @@ static void tree_prefs_font(void)
     if (lf.lfUnderline) g_treeEffects |= CFE_UNDERLINE;
     if (lf.lfStrikeOut) g_treeEffects |= CFE_STRIKEOUT;
     tree_prefs_apply();
+    prefs_save();
+}
+
+static void tab_prefs_font(void)
+{
+    LOGFONTW lf;
+    CHOOSEFONTW chf;
+    HDC hdc;
+    int dpi;
+
+    hdc = GetDC(NULL);
+    dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    ReleaseDC(NULL, hdc);
+
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = g_tabHeight ? -MulDiv((LONG)g_tabHeight, dpi, 1440)
+                              : -MulDiv(11, dpi, 72);
+    lf.lfWeight = (g_tabEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+    lf.lfItalic = (g_tabEffects & CFE_ITALIC) ? TRUE : FALSE;
+    lf.lfUnderline = (g_tabEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+    lf.lfStrikeOut = (g_tabEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    if (g_tabFace[0]) lstrcpynW(lf.lfFaceName, g_tabFace, LF_FACESIZE);
+
+    memset(&chf, 0, sizeof(chf));
+    chf.lStructSize = sizeof(chf);
+    chf.hwndOwner = g_hMain;
+    chf.lpLogFont = &lf;
+    chf.Flags = CF_SCREENFONTS | CF_EFFECTS | CF_INITTOLOGFONTSTRUCT | CF_SCALABLEONLY;
+    if (!ChooseFontW(&chf)) return;
+
+    lstrcpynW(g_tabFace, lf.lfFaceName, LF_FACESIZE);
+    g_tabHeight = (UINT)MulDiv(-lf.lfHeight, 1440, dpi);
+    if (!g_tabHeight) g_tabHeight = 220;
+    g_tabEffects = 0;
+    if (lf.lfWeight >= FW_BOLD) g_tabEffects |= CFE_BOLD;
+    if (lf.lfItalic) g_tabEffects |= CFE_ITALIC;
+    if (lf.lfUnderline) g_tabEffects |= CFE_UNDERLINE;
+    if (lf.lfStrikeOut) g_tabEffects |= CFE_STRIKEOUT;
+    tab_font_apply();
+    prefs_save();
+}
+
+static void tab_prefs_reset(void)
+{
+    g_tabFace[0] = 0;
+    g_tabHeight = 0;
+    g_tabEffects = 0;
+    tab_font_apply();
     prefs_save();
 }
 
@@ -4059,9 +4495,11 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 
         toolbar_create(h);
 
-        SendMessageW(g_hTab, WM_SETFONT, (WPARAM)hf, TRUE);
+        tab_font_apply();
         SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
-        SendMessageW(g_hEdit, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE | ENM_KEYEVENTS);
+        SendMessageW(g_hEdit, EM_SETEVENTMASK, 0,
+            ENM_CHANGE | ENM_SELCHANGE | ENM_KEYEVENTS | ENM_LINK);
+        SendMessageW(g_hEdit, EM_AUTOURLDETECT, TRUE, 0);
         SendMessageW(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
         wrap_apply();
         prefs_apply();
@@ -4120,6 +4558,20 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     case WM_INITMENUPOPUP:
         menu_update_states((HMENU)w);
         break;
+
+    case WM_CONTEXTMENU: {
+        int cid;
+        if ((HWND)w == g_hEdit) {
+            edit_context_menu();
+            return 0;
+        }
+        cid = (HWND)w ? GetDlgCtrlID((HWND)w) : 0;
+        if (cid >= IDT_PAL0 && cid <= IDT_PAL9) {
+            palette_context_menu(cid - IDT_PAL0);
+            return 0;
+        }
+        break;
+    }
 
     case WM_COMMAND:
         switch (LOWORD(w)) {
@@ -4184,6 +4636,13 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDT_ALIGN_R: fmt_align(PFA_RIGHT); break;
         case IDT_INK:    fmt_color(); break;
         case IDT_BKG:   fmt_back_color(); break;
+        case IDT_PAL0: case IDT_PAL1: case IDT_PAL2: case IDT_PAL3:
+        case IDT_PAL4: case IDT_PAL5: case IDT_PAL6: case IDT_PAL7:
+        case IDT_PAL8: case IDT_PAL9:
+            fmt_apply_ink(g_palette[LOWORD(w) - IDT_PAL0]);
+            break;
+        case IDM_TAB_EXPORT: tab_export(); break;
+        case IDM_TAB_IMPORT: tab_import(); break;
         case IDM_PREF_DIALOG: settings_open(); break;
         case IDM_ABOUT:
             MessageBoxW(h,
@@ -4338,6 +4797,18 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             return TRUE;
         }
         if (d->CtlType != ODT_BUTTON) break;
+        if (d->CtlID >= IDT_PAL0 && d->CtlID <= IDT_PAL9) {
+            RECT rc3 = d->rcItem;
+            InflateRect(&rc3, -3, -3);
+            br = CreateSolidBrush(g_palette[d->CtlID - IDT_PAL0]);
+            FillRect(d->hDC, &rc3, br);
+            DeleteObject(br);
+            FrameRect(d->hDC, &rc3, (HBRUSH)GetStockObject(GRAY_BRUSH));
+            if (d->itemState & ODS_SELECTED)
+                FrameRect(d->hDC, &rc3, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
+            return TRUE;
+        }
         if (d->CtlID != IDT_INK && d->CtlID != IDT_BKG) {
             tb_button_draw(d);
             return TRUE;
@@ -4367,6 +4838,19 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 MSGFILTER *mf = (MSGFILTER *)l;
                 if (mf->msg == WM_KEYDOWN && mf->wParam == VK_RETURN) {
                     if (g_autoIndent && autoindent_apply()) return TRUE;
+                }
+            } else if (nm->code == EN_LINK) {
+                ENLINK *el = (ENLINK *)l;
+                WCHAR url[2048];
+                if ((el->msg == WM_LBUTTONUP || el->msg == WM_LBUTTONDBLCLK) &&
+                    edit_range_text(&el->chrg, url, 2048)) {
+                    open_url(url);
+                    return 1;
+                }
+                if (el->msg == WM_RBUTTONUP &&
+                    edit_range_text(&el->chrg, url, 2048)) {
+                    clipboard_copy_text(url);
+                    return 1;
                 }
             }
         } else if (nm->hwndFrom == g_hTab) {
