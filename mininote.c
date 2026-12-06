@@ -56,6 +56,8 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define TAB_H       24
 #define TOOL_H      22
 #define SPLIT_W     5
+#define PAL_X0      604
+#define PAL_W       20
 #define ID_EDIT     100
 #define PREFS_CLASS L"MiniNotePrefs"
 #define IDP_UIFONT  500
@@ -108,7 +110,7 @@ enum {
     IDT_FONT = 110, IDT_SIZE, IDT_BOLD, IDT_ITAL, IDT_UND, IDT_STRIKE,
     IDT_ALIGN_L, IDT_ALIGN_C, IDT_ALIGN_R, IDT_INK, IDT_BKG,
     IDT_PAL0, IDT_PAL1, IDT_PAL2, IDT_PAL3, IDT_PAL4,
-    IDT_PAL5, IDT_PAL6, IDT_PAL7, IDT_PAL8, IDT_PAL9
+    IDT_PAL5, IDT_PAL6, IDT_PAL7, IDT_PAL8, IDT_PAL9, IDT_PALADD
 };
 
 /* ------------------------------------------------------------------ */
@@ -165,6 +167,7 @@ static UINT   g_tabHeight;       /* en twips, 0 = police UI */
 static DWORD  g_tabEffects;
 static HFONT  g_hTabFont;
 static HWND   g_hPalBtn[10];
+static HWND   g_hPalAdd;
 static COLORREF g_palette[10] = {
     RGB(0, 0, 0),       RGB(255, 255, 255), RGB(224, 32, 32), RGB(32, 160, 32),
     RGB(32, 64, 224),   RGB(240, 200, 0),   RGB(0, 160, 160), RGB(176, 32, 176),
@@ -233,6 +236,7 @@ static void   tab_prefs_reset(void);
 static void   edit_context_menu(void);
 static void   palette_apply(void);
 static void   palette_context_menu(int idx);
+static void   palette_add_color(void);
 static void   fmt_apply_ink(COLORREF c);
 static void   fmt_apply_back(COLORREF c);
 static void   clipboard_copy_text(const WCHAR *s);
@@ -259,6 +263,7 @@ static void   prefs_font(void);
 static void   prefs_reset(void);
 static void   prefs_load(void);
 static void   prefs_save(void);
+static int    tool_y(void);
 static void   prefs_uifont(void);
 static void   tree_prefs_apply(void);
 static void   tree_prefs_font(void);
@@ -2195,16 +2200,52 @@ static void edit_context_menu(void)
         PostMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
 }
 
-/* Rend visibles les gouttes de la palette configurees */
+/* Cadre fixe autour de la zone reservee de la palette (10 slots + bouton +) */
+static void palette_frame_rect(RECT *rc)
+{
+    rc->left = PAL_X0 - 4;
+    rc->top = tool_y();
+    rc->right = PAL_X0 + 11 * PAL_W;
+    rc->bottom = tool_y() + TOOL_H;
+}
+
+/* Rend visibles les gouttes de la palette configurees + le bouton d'ajout */
 static void palette_apply(void)
 {
     int i;
+    RECT pf;
 
     for (i = 0; i < 10; i++) {
         if (!g_hPalBtn[i]) continue;
         ShowWindow(g_hPalBtn[i], (i < g_nPalette) ? SW_SHOWNOACTIVATE : SW_HIDE);
         InvalidateRect(g_hPalBtn[i], NULL, TRUE);
     }
+    if (g_hPalAdd) {
+        SetWindowPos(g_hPalAdd, NULL, PAL_X0 + g_nPalette * PAL_W, tool_y(),
+            0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(g_hPalAdd, (g_nPalette < 10) ? SW_SHOWNOACTIVATE : SW_HIDE);
+    }
+    palette_frame_rect(&pf);
+    InvalidateRect(g_hMain, &pf, TRUE);
+}
+
+/* Bouton + de la palette : ajoute une couleur via le selecteur */
+static void palette_add_color(void)
+{
+    CHOOSECOLORW cc;
+
+    if (g_nPalette >= 10) return;
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g_hMain;
+    cc.rgbResult = g_lastInk;
+    cc.lpCustColors = g_custColors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return;
+    g_palette[g_nPalette++] = cc.rgbResult;
+    g_lastInk = cc.rgbResult;
+    palette_apply();
+    prefs_save();
 }
 
 static BOOL palette_has(COLORREF c)
@@ -3136,7 +3177,7 @@ static int client_y(void) { return tabs_y() + TAB_H + g_gap; }
 
 static void toolbar_reposition(void)
 {
-    HWND list[21];
+    HWND list[22];
     int i, y = tool_y();
 
     list[0] = g_hFontCombo; list[1] = g_hSizeCombo;
@@ -3145,7 +3186,8 @@ static void toolbar_reposition(void)
     list[6] = g_hAlignL;    list[7] = g_hAlignC;  list[8] = g_hAlignR;
     list[9] = g_hInkBtn;    list[10] = g_hBkgBtn;
     for (i = 0; i < 10; i++) list[11 + i] = g_hPalBtn[i];
-    for (i = 0; i < 21; i++) {
+    list[21] = g_hPalAdd;
+    for (i = 0; i < 22; i++) {
         RECT rc;
         POINT pt;
         if (!list[i]) continue;
@@ -3161,6 +3203,7 @@ static void gap_apply(void)
 {
     toolbar_reposition();
     layout();
+    InvalidateRect(g_hMain, NULL, FALSE);
 }
 
 static void toolbar_create(HWND parent)
@@ -3212,9 +3255,13 @@ static void toolbar_create(HWND parent)
     for (i = 0; i < 10; i++) {
         g_hPalBtn[i] = CreateWindowExW(0, L"BUTTON", L"",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-            604 + i * 20, tool_y(), 16, 22, parent,
+            PAL_X0 + i * PAL_W, tool_y(), 16, 22, parent,
             (HMENU)(INT_PTR)(IDT_PAL0 + i), g_hInst, NULL);
     }
+    g_hPalAdd = CreateWindowExW(0, L"BUTTON", L"+",
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+        PAL_X0 + g_nPalette * PAL_W, tool_y(), 16, 22, parent,
+        (HMENU)(INT_PTR)IDT_PALADD, g_hInst, NULL);
     palette_apply();
 
     hdc = GetDC(NULL);
@@ -4514,9 +4561,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 
     case WM_ERASEBKGND: {
         HDC hdc = (HDC)w;
-        RECT rc;
+        RECT rc, pf;
         GetClientRect(h, &rc);
         FillRect(hdc, &rc, g_hbrMain);
+        palette_frame_rect(&pf);
+        FrameRect(hdc, &pf,
+            (HBRUSH)GetStockObject(g_dark ? GRAY_BRUSH : BLACK_BRUSH));
         return 1;
     }
 
@@ -4641,6 +4691,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDT_PAL8: case IDT_PAL9:
             fmt_apply_ink(g_palette[LOWORD(w) - IDT_PAL0]);
             break;
+        case IDT_PALADD: palette_add_color(); break;
         case IDM_TAB_EXPORT: tab_export(); break;
         case IDM_TAB_IMPORT: tab_import(); break;
         case IDM_PREF_DIALOG: settings_open(); break;
@@ -4806,6 +4857,21 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             FrameRect(d->hDC, &rc3, (HBRUSH)GetStockObject(GRAY_BRUSH));
             if (d->itemState & ODS_SELECTED)
                 FrameRect(d->hDC, &rc3, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
+            return TRUE;
+        }
+        if (d->CtlID == IDT_PALADD) {
+            HFONT of2;
+            br = CreateSolidBrush(g_dark ? RGB(32, 32, 32)
+                                         : GetSysColor(COLOR_BTNFACE));
+            FillRect(d->hDC, &d->rcItem, br);
+            DeleteObject(br);
+            SetTextColor(d->hDC, g_dark ? RGB(220, 220, 220) : RGB(30, 30, 30));
+            SetBkMode(d->hDC, TRANSPARENT);
+            of2 = (HFONT)SelectObject(d->hDC, ui_menu_font());
+            DrawTextW(d->hDC, L"+", 1, &d->rcItem,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(d->hDC, of2);
             if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
             return TRUE;
         }
