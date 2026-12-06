@@ -101,6 +101,7 @@ enum {
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
     IDM_NOTE_UP, IDM_NOTE_DOWN, IDM_NOTE_LEFT, IDM_NOTE_RIGHT,
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
+    IDM_FMT_RESET,
     IDM_VIEW_WRAP,
     IDM_ABOUT,
     IDM_PREF_DIALOG
@@ -250,6 +251,7 @@ static void   fmt_get(CHARFORMAT2W *cf);
 static void   toolbar_sync(void);
 static void   fmt_toggle(DWORD mask, DWORD effect);
 static void   fmt_color(void);
+static void   fmt_reset(void);
 static void   fmt_font(void);
 static void   prefs_apply(void);
 static void   prefs_init_path(void);
@@ -2094,6 +2096,7 @@ static void menu_update_states(HMENU m)
     EnableMenuItem(m, IDM_FMT_UND, selOk ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, IDM_FMT_COLOR, selOk ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, IDM_FMT_RESET, selOk ? MF_ENABLED : MF_GRAYED);
     CheckMenuItem(m, IDM_VIEW_WRAP, g_wordWrap ? MF_CHECKED : MF_UNCHECKED);
     EnableMenuItem(m, IDM_READONLY, g_curNote ? MF_ENABLED : MF_GRAYED);
     CheckMenuItem(m, IDM_READONLY,
@@ -2413,6 +2416,7 @@ static void build_menus(void)
     menu_sep(m);
     menu_item(m, IDM_FMT_COLOR, L"&Couleur...");
     menu_item(m, IDM_FMT_FONT,  L"&Police...");
+    menu_item(m, IDM_FMT_RESET, L"Reinitialiser le style\tCtrl+R");
     menu_popup(m, L"Fo&rmat");
 
     m = CreatePopupMenu();
@@ -2449,6 +2453,7 @@ static void build_accel(void)
         { FVIRTKEY | FCONTROL,        'A',       IDM_EDIT_ALL },
         { FVIRTKEY | FCONTROL,        'D',       IDM_EDIT_DUP },
         { FVIRTKEY | FCONTROL,        'F',       IDM_EDIT_FIND },
+        { FVIRTKEY | FCONTROL,        'R',       IDM_FMT_RESET },
         { FVIRTKEY | FALT,            VK_UP,     IDM_NOTE_UP },
         { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
         { FVIRTKEY | FALT,            VK_LEFT,   IDM_NOTE_LEFT },
@@ -3672,6 +3677,34 @@ static void fmt_apply_back(COLORREF c)
     toolbar_sync();
 }
 
+/* Ctrl+R : remet la selection au style et aux couleurs par defaut */
+static void fmt_reset(void)
+{
+    CHARFORMAT2W cf;
+    PARAFORMAT pf;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT |
+        CFM_COLOR | CFM_BACKCOLOR;
+    cf.dwEffects = CFE_AUTOCOLOR | CFE_AUTOBACKCOLOR;
+    if (g_defFace[0]) {
+        cf.dwMask |= CFM_FACE | CFM_SIZE;
+        lstrcpynW(cf.szFaceName, g_defFace, LF_FACESIZE);
+        cf.yHeight = (LONG)(g_defHeight ? g_defHeight : 220);
+    }
+    SendMessageW(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+
+    memset(&pf, 0, sizeof(pf));
+    pf.cbSize = sizeof(pf);
+    pf.dwMask = PFM_ALIGNMENT;
+    pf.wAlignment = PFA_LEFT;
+    SendMessageW(g_hEdit, EM_SETPARAFORMAT, 0, (LPARAM)&pf);
+
+    g_dirty = TRUE;
+    toolbar_sync();
+}
+
 static void fmt_back_color(void)
 {
     CHOOSECOLORW cc;
@@ -4736,6 +4769,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
+        case IDM_FMT_RESET: fmt_reset(); break;
         case IDT_BOLD:   fmt_toggle(CFM_BOLD, CFE_BOLD); break;
         case IDT_ITAL:   fmt_toggle(CFM_ITALIC, CFE_ITALIC); break;
         case IDT_UND:    fmt_toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;
