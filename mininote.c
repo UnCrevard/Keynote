@@ -94,7 +94,7 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_IMPORT, IDM_SAVE, IDM_SAVEAS,
-    IDM_READONLY, IDM_EXIT,
+    IDM_FILE_CLOSE, IDM_READONLY, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP, IDM_EDIT_FIND,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
@@ -382,8 +382,8 @@ static void mru_update_menu(void)
     const WCHAR *base;
 
     if (!g_hFileMenu) return;
-    while (GetMenuItemCount(g_hFileMenu) > 7)
-        DeleteMenu(g_hFileMenu, 7, MF_BYPOSITION);
+    while (GetMenuItemCount(g_hFileMenu) > 8)
+        DeleteMenu(g_hFileMenu, 8, MF_BYPOSITION);
     if (g_nMru > 0) {
         menu_sep(g_hFileMenu);
         for (i = 0; i < g_nMru; i++) {
@@ -2464,6 +2464,7 @@ static void build_menus(void)
     m = CreatePopupMenu();
     menu_item(m, IDM_NEWDOC,  L"&Nouveau");
     menu_item(m, IDM_OPEN,    L"&Ouvrir...\tCtrl+O");
+    menu_item(m, IDM_FILE_CLOSE, L"&Fermer");
     menu_item(m, IDM_IMPORT,  L"&Importer KeyNote (.knt)...");
     menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
@@ -4920,6 +4921,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_IMPORT:   cmd_import(); break;
         case IDM_SAVE:     cmd_save(); break;
         case IDM_SAVEAS:   cmd_save_as(); break;
+        case IDM_FILE_CLOSE: if (confirm_discard()) doc_new(); break;
         case IDM_EXIT:     SendMessageW(h, WM_CLOSE, 0, 0); break;
         case IDM_TAB_NEW:  tab_add(); break;
         case IDM_TAB_REN:  tab_rename(); break;
