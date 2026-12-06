@@ -398,6 +398,57 @@ void gap_apply(void)
     InvalidateRect(g_hMain, NULL, FALSE);
 }
 
+/* Survol des boutons owner-draw de la toolbar                          */
+static int g_tbHot = -1;
+
+static void tb_hot_colors(COLORREF *hover, COLORREF *press)
+{
+    *hover = g_dark ? RGB(50, 60, 70) : RGB(226, 240, 252);
+    *press = g_dark ? RGB(63, 73, 84) : RGB(204, 228, 247);
+}
+
+static LRESULT CALLBACK tb_btn_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    WNDPROC old = (WNDPROC)GetWindowLongPtrW(h, GWLP_USERDATA);
+    int id = (int)GetDlgCtrlID(h);
+
+    switch (m) {
+    case WM_MOUSEMOVE:
+        if (g_tbHot != id) {
+            HWND prev;
+            int prevHot = g_tbHot;
+            g_tbHot = id;
+            InvalidateRect(h, NULL, TRUE);
+            prev = (prevHot >= 0) ? GetDlgItem(GetParent(h), prevHot) : NULL;
+            if (prev) InvalidateRect(prev, NULL, TRUE);
+        }
+        if (!GetPropW(h, L"tbTrack")) {
+            TRACKMOUSEEVENT tme;
+            memset(&tme, 0, sizeof(tme));
+            tme.cbSize = sizeof(tme);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = h;
+            if (TrackMouseEvent(&tme)) SetPropW(h, L"tbTrack", (HANDLE)1);
+        }
+        break;
+    case WM_MOUSELEAVE:
+        RemovePropW(h, L"tbTrack");
+        if (g_tbHot == id) {
+            g_tbHot = -1;
+            InvalidateRect(h, NULL, TRUE);
+        }
+        return 0;
+    }
+    return CallWindowProcW(old, h, m, w, l);
+}
+
+static void tb_btn_subclass(HWND h)
+{
+    WNDPROC old = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC,
+        (LONG_PTR)(INT_PTR)tb_btn_proc);
+    SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)(INT_PTR)old);
+}
+
 void toolbar_create(HWND parent)
 {
     HDC hdc;
@@ -455,6 +506,18 @@ void toolbar_create(HWND parent)
         PAL_X0 + g_nPalette * PAL_W, tool_y(), 16, 22, parent,
         (HMENU)(INT_PTR)IDT_PALADD, g_hInst, NULL);
     palette_apply();
+
+    tb_btn_subclass(g_hBoldBtn);
+    tb_btn_subclass(g_hItalBtn);
+    tb_btn_subclass(g_hUndBtn);
+    tb_btn_subclass(g_hStrikeBtn);
+    tb_btn_subclass(g_hAlignL);
+    tb_btn_subclass(g_hAlignC);
+    tb_btn_subclass(g_hAlignR);
+    tb_btn_subclass(g_hInkBtn);
+    tb_btn_subclass(g_hBkgBtn);
+    for (i = 0; i < 10; i++) tb_btn_subclass(g_hPalBtn[i]);
+    tb_btn_subclass(g_hPalAdd);
 
     hdc = GetDC(NULL);
     memset(&lf, 0, sizeof(lf));
@@ -624,7 +687,7 @@ void theme_apply(void)
     if (g_hbrCtl) DeleteObject(g_hbrCtl);
     if (g_hbrMenu) DeleteObject(g_hbrMenu);
     g_hbrTabSel = CreateSolidBrush(g_dark ? RGB(38, 62, 89) : RGB(229, 241, 251));
-    g_hbrMenu = CreateSolidBrush(g_dark ? RGB(43, 43, 43) : GetSysColor(COLOR_MENU));
+    g_hbrMenu = CreateSolidBrush(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
     g_accent = ui_accent_color();
     g_hbrAccent = CreateSolidBrush(g_accent);
     g_hbrCtl = g_dark ? CreateSolidBrush(RGB(43, 43, 43)) : NULL;
@@ -792,15 +855,16 @@ LRESULT CALLBACK split_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     return DefWindowProcW(h, msg, w, l);
 }
 
-/* Boutons de la barre d'outils : dessin plat suit le theme */
+/* Boutons de la barre d'outils : survol/appui arrondis, coche = liseret */
 void tb_button_draw(DRAWITEMSTRUCT *d)
 {
     WCHAR glyph[2];
     HFONT f, of;
-    RECT rc = d->rcItem;
-    BOOL checked = FALSE;
-    COLORREF tx;
-    HBRUSH br;
+    RECT rc = d->rcItem, bar;
+    BOOL checked = FALSE, press, hot;
+    COLORREF tx, hover, pressc;
+    HBRUSH br, obr;
+    HPEN pen, open;
 
     glyph[1] = 0;
     f = g_hUiFont;
@@ -815,18 +879,31 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
     default:          glyph[0] = L'?'; break;
     }
 
+    tb_hot_colors(&hover, &pressc);
+    press = (d->itemState & ODS_SELECTED) != 0;
+    hot = (g_tbHot == d->CtlID) && !press;
+
     br = CreateSolidBrush(g_dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
     FillRect(d->hDC, &rc, br);
     DeleteObject(br);
-    if (d->itemState & ODS_SELECTED) {
-        br = CreateSolidBrush(g_dark ? RGB(60, 60, 60) : RGB(200, 200, 200));
-        FillRect(d->hDC, &rc, br);
+    if (press || hot || checked) {
+        tx = press ? pressc : hover;
+        br = CreateSolidBrush(tx);
+        pen = CreatePen(PS_SOLID, 1, tx);
+        obr = (HBRUSH)SelectObject(d->hDC, br);
+        open = (HPEN)SelectObject(d->hDC, pen);
+        RoundRect(d->hDC, rc.left, rc.top, rc.right, rc.bottom, 9, 9);
+        SelectObject(d->hDC, obr);
+        SelectObject(d->hDC, open);
+        DeleteObject(pen);
         DeleteObject(br);
     }
     if (checked) {
-        br = CreateSolidBrush(g_accent);
-        FrameRect(d->hDC, &rc, br);
-        DeleteObject(br);
+        bar = rc;
+        bar.left += 5;
+        bar.right -= 5;
+        bar.top = bar.bottom - 4;
+        FillRect(d->hDC, &bar, g_hbrAccent);
     }
     tx = checked ? g_accent : (g_dark ? RGB(220, 220, 220) : RGB(30, 30, 30));
     SetTextColor(d->hDC, tx);
@@ -834,7 +911,6 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
     of = (HFONT)SelectObject(d->hDC, f ? f : ui_menu_font());
     DrawTextW(d->hDC, glyph, 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(d->hDC, of);
-    if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &rc);
 }
 
 /* ------------------------------------------------------------------ */
@@ -914,8 +990,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         GetClientRect(h, &rc);
         FillRect(hdc, &rc, g_hbrMain);
         palette_frame_rect(&pf);
-        FrameRect(hdc, &pf,
-            (HBRUSH)GetStockObject(g_dark ? GRAY_BRUSH : BLACK_BRUSH));
+        FrameRect(hdc, &pf, (HBRUSH)GetStockObject(GRAY_BRUSH));
         return 1;
     }
 
@@ -1232,29 +1307,37 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (d->CtlType != ODT_BUTTON) break;
         if (d->CtlID >= IDT_PAL0 && d->CtlID <= IDT_PAL9) {
             RECT rc3 = d->rcItem;
+            COLORREF framec;
             InflateRect(&rc3, -3, -3);
             br = CreateSolidBrush(g_palette[d->CtlID - IDT_PAL0]);
             FillRect(d->hDC, &rc3, br);
             DeleteObject(br);
-            FrameRect(d->hDC, &rc3, (HBRUSH)GetStockObject(GRAY_BRUSH));
-            if (d->itemState & ODS_SELECTED)
-                FrameRect(d->hDC, &rc3, (HBRUSH)GetStockObject(BLACK_BRUSH));
-            if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
+            framec = ((d->itemState & ODS_SELECTED) || g_tbHot == d->CtlID)
+                ? g_accent : (g_dark ? RGB(96, 96, 96) : RGB(160, 160, 160));
+            br = CreateSolidBrush(framec);
+            FrameRect(d->hDC, &rc3, br);
+            DeleteObject(br);
             return TRUE;
         }
         if (d->CtlID == IDT_PALADD) {
             HFONT of2;
+            COLORREF hover, pressc;
+            tb_hot_colors(&hover, &pressc);
             br = CreateSolidBrush(g_dark ? RGB(32, 32, 32)
                                          : GetSysColor(COLOR_BTNFACE));
             FillRect(d->hDC, &d->rcItem, br);
             DeleteObject(br);
+            if ((d->itemState & ODS_SELECTED) || g_tbHot == d->CtlID) {
+                br = CreateSolidBrush((d->itemState & ODS_SELECTED) ? pressc : hover);
+                FillRect(d->hDC, &d->rcItem, br);
+                DeleteObject(br);
+            }
             SetTextColor(d->hDC, g_dark ? RGB(220, 220, 220) : RGB(30, 30, 30));
             SetBkMode(d->hDC, TRANSPARENT);
             of2 = (HFONT)SelectObject(d->hDC, ui_menu_font());
             DrawTextW(d->hDC, L"+", 1, &d->rcItem,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(d->hDC, of2);
-            if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
             return TRUE;
         }
         if (d->CtlID != IDT_INK && d->CtlID != IDT_BKG) {
@@ -1268,13 +1351,18 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         br = CreateSolidBrush(c);
         FillRect(d->hDC, &rc2, br);
         DeleteObject(br);
-        FrameRect(d->hDC, &rc2, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        {
+            COLORREF framec = ((d->itemState & ODS_SELECTED) || g_tbHot == d->CtlID)
+                ? g_accent : (g_dark ? RGB(96, 96, 96) : RGB(120, 120, 120));
+            br = CreateSolidBrush(framec);
+            FrameRect(d->hDC, &rc2, br);
+            DeleteObject(br);
+        }
         tx = (GetRValue(c) * 2 + GetGValue(c) * 5 + GetBValue(c) > 382)
             ? RGB(0, 0, 0) : RGB(255, 255, 255);
         SetTextColor(d->hDC, tx);
         SetBkMode(d->hDC, TRANSPARENT);
         DrawTextW(d->hDC, &ch, 1, &rc2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
         return TRUE;
     }
 
