@@ -952,7 +952,7 @@ static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
         RECT bar;
         FillRect(dc, &rc, g_hbrTabSel);
         bar = rc;
-        bar.top = bar.bottom - 4;
+        bar.bottom = bar.top + 4;
         FillRect(dc, &bar, g_hbrAccent);
     }
     if (g_dragTree && g_dropBook == i) {
@@ -1105,6 +1105,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             g_tabOldProc = (WNDPROC)(INT_PTR)SetWindowLongPtrW(g_hTab, GWLP_WNDPROC,
                 (LONG_PTR)(INT_PTR)tab_proc);
             SendMessageW(g_hTab, TCM_SETPADDING, 0, MAKELPARAM(8, 3));
+            SendMessageW(g_hTab, TCM_SETMINTABWIDTH, 0, 0);
             if (swt) swt(g_hTab, L"", L"");   /* metriques classiques : largeur = texte + padding */
         }
 

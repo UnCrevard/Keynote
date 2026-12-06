@@ -710,6 +710,7 @@ void tab_font_apply(void)
     }
     SendMessageW(g_hTab, WM_SETFONT,
         (WPARAM)(g_hTabFont ? g_hTabFont : g_hUiFont), TRUE);
+    SendMessageW(g_hTab, TCM_SETMINTABWIDTH, 0, 0);
 }
 
 void tree_prefs_apply(void)
