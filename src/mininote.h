@@ -50,6 +50,9 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define TAB_H       24
 #define TOOL_H      22
 #define SPLIT_W     5
+#define EDIT_PAD    8          /* marge interieure editeur (px)   */
+#define TREE_INDENT 24         /* indentation arbre (px)          */
+#define TREE_ROWPAD 8          /* air vertical des lignes arbre   */
 #define PAL_X0      604
 #define PAL_W       20
 #define ID_EDIT     100

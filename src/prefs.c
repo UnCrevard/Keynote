@@ -739,6 +739,17 @@ void tree_prefs_apply(void)
     }
     hf = g_hTreeFont ? g_hTreeFont : g_hUiFont;
     SendMessageW(g_hTree, WM_SETFONT, (WPARAM)hf, TRUE);
+    TreeView_SetIndent(g_hTree, TREE_INDENT);
+    {
+        HDC dc = GetDC(g_hTree);
+        HFONT of = (HFONT)SelectObject(dc, hf);
+        TEXTMETRICW tm;
+        GetTextMetricsW(dc, &tm);
+        TreeView_SetItemHeight(g_hTree,
+            tm.tmHeight + tm.tmExternalLeading + TREE_ROWPAD);
+        SelectObject(dc, of);
+        ReleaseDC(g_hTree, dc);
+    }
     InvalidateRect(g_hTree, NULL, TRUE);
 }
 
