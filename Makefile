@@ -4,8 +4,10 @@
 # Linux / macOS (cross-compile)  : make  (requiert mingw-w64,
 #                                  ex. Debian/Ubuntu : apt install gcc-mingw-w64-x86-64)
 # Compilateur personnalise       : make CC=i686-w64-mingw32-gcc
+#
+# Sources dans src/, objets dans obj/, Makefile et ressources a la racine.
 
-OBJS    = app.o doc.o edit.o tree.o menus.o prefs.o
+OBJS    = obj/app.o obj/doc.o obj/edit.o obj/tree.o obj/menus.o obj/prefs.o
 RC      ?= windres
 
 ifeq ($(origin CC),default)
@@ -24,16 +26,20 @@ CFLAGS  ?= -O2 -Wall -Wextra -DUNICODE -D_UNICODE
 LDFLAGS ?= -s -municode -mwindows
 LDLIBS   = -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lole32 -ldwmapi
 
-mininote.exe: $(OBJS) resources.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) resources.o $(LDLIBS)
+mininote.exe: $(OBJS) obj/resources.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) obj/resources.o $(LDLIBS)
 
-%.o: %.c mininote.h
+obj/%.o: src/%.c src/mininote.h | obj
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-resources.o: resources.rc app.manifest mininote.ico
+obj/resources.o: resources.rc app.manifest mininote.ico | obj
 	$(RC) $< -O coff -o $@
 
+obj:
+	-mkdir obj
+
 clean:
-	rm -f mininote.exe $(OBJS) resources.o
+	rm -f mininote.exe app.o doc.o edit.o tree.o menus.o prefs.o resources.o
+	rm -rf obj
 
 .PHONY: clean

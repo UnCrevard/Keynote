@@ -37,8 +37,11 @@ Windows (MinGW/MSYS2, via `mingw32-make`), `x86_64-w64-mingw32-gcc` +
 `x86_64-w64-mingw32-windres` sous Linux/macOS (cross-compilation ; requiert le
 paquet `gcc-mingw-w64-x86-64`). Pour forcer un compilateur : `make CC=...`.
 
-Compilation manuelle : un objet par module (`app.c`, `doc.c`, `edit.c`,
-`tree.c`, `menus.c`, `prefs.c`, tous incluant `mininote.h`), plus `resources.o`,
+Organisation : les sources (`app.c`, `doc.c`, `edit.c`, `tree.c`, `menus.c`,
+`prefs.c`, tous incluant `mininote.h`) sont dans `src/`, les objets dans
+`obj/`, le Makefile et les ressources a la racine.
+
+Compilation manuelle : un objet par module depuis `src/`, plus `resources.o`,
 puis edition de liens avec `-lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lole32
 -ldwmapi`.
 

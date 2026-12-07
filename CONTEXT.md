@@ -27,7 +27,9 @@ encodage source). Le depot s'appelle `UnCrevard/Keynote`.
 - **Makefile** : un objet par module. `mingw32-make` sous Windows (gcc+windres),
   `make` sous Linux/macOS (cross-compile `x86_64-w64-mingw32-gcc`).
   `CFLAGS` = compile uniquement ; `LDFLAGS` = `-s -municode -mwindows`
-  (link uniquement). Detecte l'OS automatiquement.
+  (link uniquement). Detecte l'OS automatiquement. Les sources `.c/.h` sont
+  dans `src/`, les objets vont dans `obj/` (cree a la demande) ; Makefile,
+  ressources et exe restent a la racine.
 - **CI** : `.github/workflows/build.yml` — ubuntu-latest + mingw-w64, make
   cross-compile, artifact `mininote.exe` (push/PR/dispatch).
 - L'utilisateur compile localement (`mingw32-make clean && mingw32-make`) et
@@ -35,6 +37,8 @@ encodage source). Le depot s'appelle `UnCrevard/Keynote`.
   (verification par lecture + script d'equilibre d'accolades + la CI).
 
 ## 3. Architecture (depuis le decoupage en modules)
+
+Tous les fichiers de code sont dans `src/` :
 
 - `mininote.h` — includes, #defines, enums IDM_*/IDT_*/IDP_*, structures
   (NOTE, BOOK avec treeBk/treeText, RTFBUF/INBUF/OUTBUF), 173+ prototypes,
