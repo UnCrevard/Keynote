@@ -87,7 +87,7 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define NOTES_FILTER L"Fichiers MiniNote (*.notes)\0*.notes\0Tous les fichiers (*.*)\0*.*\0"
 enum {
     IDM_NEWDOC = 200, IDM_OPEN, IDM_IMPORT, IDM_SAVE, IDM_SAVEAS,
-    IDM_FILE_CLOSE, IDM_READONLY, IDM_EXIT,
+    IDM_FILE_CLOSE, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP, IDM_EDIT_FIND,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
@@ -116,7 +116,6 @@ typedef struct NOTE {
     BYTE   *rtf;            /* contenu RTF brut de la note            */
     UINT    rtfLen;
     BOOL    expanded;       /* etat d'expansion dans l'arbre          */
-    BOOL    ro;             /* note en lecture seule (notes importees) */
     BOOL    hasBg;          /* couleur de fond propre a la note        */
     COLORREF bg;
     HTREEITEM hItem;

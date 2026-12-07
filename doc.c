@@ -166,8 +166,7 @@ void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
     ob_put(ob, utf, utfLen);
     free(utf);
 
-    ob_u32(ob, (UINT)((n->expanded ? 1u : 0u) | (n->ro ? 2u : 0u) |
-        (n->hasBg ? 8u : 0u)));
+    ob_u32(ob, (UINT)((n->expanded ? 1u : 0u) | (n->hasBg ? 8u : 0u)));
     ob_u32(ob, n->rtfLen);
     ob_put(ob, n->rtf, n->rtfLen);
     ob_u32(ob, (UINT)n->bg);
@@ -331,7 +330,6 @@ BOOL doc_load_from(const WCHAR *path)
                 if (!in_u32(&in, &flags)) ok = 0;
                 else {
                     n->expanded = (flags & 1) ? TRUE : FALSE;
-                    n->ro = (flags & 2) ? TRUE : FALSE;
                     if (!in_u32(&in, &rtfLen) || !in_bytes(&in, &rtf, rtfLen)) ok = 0;
                     else if (rtfLen) {
                         n->rtf = xmalloc(rtfLen);
@@ -788,7 +786,6 @@ void knt_import(const WCHAR *path)
                     sizeof(BOOK *) * (size_t)(g_nBooks + 1));
                 g_books[g_nBooks++] = bk;
                 cur = note_new(L"Import");
-                cur->ro = TRUE;
                 note_link_child(&bk->root, cur);
             } else {
                 inTree = 1;
@@ -820,7 +817,6 @@ void knt_import(const WCHAR *path)
             if (cur) knt_flush_rtf(cur, &buf, plain);
             knt_link_pend(bk, &pend, &pendLvl, &maxLvl, lvl, &buf, plain);
             pend = note_new(L"Noeud");
-            pend->ro = TRUE;
             pendLvl = 0;
             inRTF = 0;
             continue;

@@ -187,7 +187,7 @@ static int doc_replace_in_note(NOTE *n, const WCHAR *what, const WCHAR *repl,
 {
     int count = 0, rpos = 0;
 
-    if (n->ro || !n->hItem || !find_edit_load(n)) return 0;
+    if (!n->hItem || !find_edit_load(n)) return 0;
     for (;;) {
         WCHAR *text;
         int len, f, wlen, rlen;

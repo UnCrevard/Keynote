@@ -174,7 +174,6 @@ void note_show(NOTE *n)
         SetWindowTextW(g_hEdit, L"");
         prefs_apply();
     }
-    SendMessageW(g_hEdit, EM_SETREADONLY, (WPARAM)(n && n->ro), 0);
     SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0,
         (n && n->hasBg) ? n->bg : g_defBk);
     if (n) {

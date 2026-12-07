@@ -234,9 +234,6 @@ void menu_update_states(HMENU m)
     EnableMenuItem(m, IDM_FMT_FONT, selOk ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, IDM_FMT_RESET, selOk ? MF_ENABLED : MF_GRAYED);
     CheckMenuItem(m, IDM_VIEW_WRAP, g_wordWrap ? MF_CHECKED : MF_UNCHECKED);
-    EnableMenuItem(m, IDM_READONLY, g_curNote ? MF_ENABLED : MF_GRAYED);
-    CheckMenuItem(m, IDM_READONLY,
-        (g_curNote && g_curNote->ro) ? MF_CHECKED : MF_UNCHECKED);
     if (g_hEdit) {
         CHARRANGE cr;
         BOOL hasSel;
@@ -268,7 +265,6 @@ void build_menus(void)
     menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
     menu_sep(m);
-    menu_item(m, IDM_READONLY, L"Lecture seule");
     menu_popup(m, L"&Fichier");
     g_hFileMenu = m;
     mru_update_menu();

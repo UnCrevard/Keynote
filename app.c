@@ -1270,15 +1270,6 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_EDIT_DUP: fmt_dup_line(); break;
         case IDM_EDIT_FIND: find_open(); break;
         case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; wrap_apply(); break;
-        case IDM_READONLY:
-            if (g_curNote) {
-                note_capture();
-                g_curNote->ro = !g_curNote->ro;
-                SendMessageW(g_hEdit, EM_SETREADONLY,
-                    (WPARAM)g_curNote->ro, 0);
-                g_dirty = TRUE;
-            }
-            break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
         case IDM_FMT_RESET: fmt_reset(); break;

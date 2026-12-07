@@ -17,8 +17,8 @@ encodage source). Le depot s'appelle `UnCrevard/Keynote`.
   MRU (20 fichiers, greyes si introuvables, clic droit = retirer), mode
   sombre/clair (suivi systeme ou reglage), liens cliquables (clic + menu
   contextuel), auto-indentation, duplicate ligne (Ctrl+D), word wrap
-  (Ctrl+W), lecture seule (note ou fichier), sauvegardes versionnees dans un
-  dossier choisi, import KeyNote 1.x/2.0 (.knt, formats GFKNT, non chiffre),
+  (Ctrl+W), sauvegardes versionnees dans un dossier choisi, import KeyNote
+  1.x/2.0 (.knt, formats GFKNT, non chiffre),
   export/import d'onglet, drag & drop notes (dans l'arbre + vers un autre
   onglet avec bulle de titre accrochee au curseur), owner-draw partout.
 
@@ -60,8 +60,9 @@ encodage source). Le depot s'appelle `UnCrevard/Keynote`.
 ## 4. Formats de donnees
 
 - **`.notes`** (binaire) : magic `KNT1`/`KNT2`/`KNT3`. Par note : parentIdx
-  u32, titre UTF-8, flags u32 (bit1=expanded, bit2=ro, bit4/8=hasBg selon
-  version), rtfLen+RTF, bg u32 (fmt2+). `KNT3` ajoute treeBk/treeText u32
+  u32, titre UTF-8, flags u32 (bit1=expanded, bit2=lecture seule, ignore
+  depuis la suppression de la fonction, bit4/8=hasBg selon version),
+  rtfLen+RTF, bg u32 (fmt2+). `KNT3` ajoute treeBk/treeText u32
   par book. Section `SET_MAGIC` (defBk, defText, treeBk, treeText).
   Ecrire toujours en KNT3 ; lire les 3 versions.
 - **Import `.knt`** (KeyNote 1.6.5) : fichier texte GFKNT (`GFKNT 1`/`2`),
