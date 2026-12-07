@@ -6,8 +6,8 @@ void mru_update_menu(void)
     const WCHAR *base;
 
     if (!g_hFileMenu) return;
-    while (GetMenuItemCount(g_hFileMenu) > 8)
-        DeleteMenu(g_hFileMenu, 8, MF_BYPOSITION);
+    while (GetMenuItemCount(g_hFileMenu) > 6)
+        DeleteMenu(g_hFileMenu, 6, MF_BYPOSITION);
     if (g_nMru > 0) {
         menu_sep(g_hFileMenu);
         for (i = 0; i < g_nMru; i++) {
@@ -264,7 +264,6 @@ void build_menus(void)
     menu_item(m, IDM_IMPORT,  L"&Importer KeyNote (.knt)...");
     menu_item(m, IDM_SAVE,    L"&Enregistrer\tCtrl+S");
     menu_item(m, IDM_SAVEAS,  L"Enregistrer &sous...");
-    menu_sep(m);
     menu_popup(m, L"&Fichier");
     g_hFileMenu = m;
     mru_update_menu();
