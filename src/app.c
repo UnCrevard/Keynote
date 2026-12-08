@@ -842,6 +842,8 @@ void layout(void)
         rc.top += EDIT_PAD;   rc.bottom -= EDIT_PAD;
         SendMessageW(g_hEdit, EM_SETRECT, 0, (LPARAM)&rc);
     }
+    /* la largeur de wrap depend de la taille du client : reapply */
+    wrap_apply();
 }
 
 LRESULT CALLBACK split_proc(HWND h, UINT msg, WPARAM w, LPARAM l)

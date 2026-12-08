@@ -496,11 +496,27 @@ void find_open(void)
     SetFocus(g_hEdit);
 }
 
-/* Retour automatique a la ligne dans l'editeur */
+/* Retour automatique a la ligne dans l'editeur : EM_SETTARGETDEVICE
+   pilote seul la largeur de formatage (EM_SETRECT ne fait que decaler
+   l'origine) ; il faut donc lui passer client - 2*EDIT_PAD en twips.  */
 void wrap_apply(void)
 {
-    /* 0,0 = wrap a la largeur de la fenetre ; 0,1 = pas de wrap */
-    SendMessageW(g_hEdit, EM_SETTARGETDEVICE, 0, g_wordWrap ? 0 : 1);
+    RECT rc;
+    HDC dc;
+    int ppx, w = 1;
+
+    if (g_wordWrap) {
+        GetClientRect(g_hEdit, &rc);
+        w = rc.right - rc.left - 2 * EDIT_PAD;
+        if (w < 1) w = 1;
+        dc = GetDC(g_hEdit);
+        ppx = GetDeviceCaps(dc, LOGPIXELSX);
+        ReleaseDC(g_hEdit, dc);
+        w = MulDiv(w, 1440, ppx);
+    }
+    /* 0,largeur = wrap a largeur donnee ; 0,1 = pas de wrap */
+    SendMessageW(g_hEdit, EM_SETTARGETDEVICE, 0,
+        g_wordWrap ? (LPARAM)w : 1);
     InvalidateRect(g_hEdit, NULL, TRUE);
 }
 
