@@ -52,7 +52,6 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define SPLIT_W     5
 #define EDIT_PAD    8          /* marge interieure editeur (px)   */
 #define TREE_INDENT 24         /* indentation arbre (px)          */
-#define TREE_ROWPAD 8          /* air vertical des lignes arbre   */
 #define PAL_X0      604
 #define PAL_W       20
 #define ID_EDIT     100
@@ -76,6 +75,7 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define IDP_GAP     516
 #define IDP_TABFONT 517
 #define IDP_TABRESET 518
+#define IDP_ROWPAD  519
 #define FIND_CLASS  L"MiniNoteFind"
 #define IDF_FIND    520
 #define IDF_REPL    521
@@ -342,6 +342,7 @@ extern BOOL   g_wordWrap;
 extern BOOL   g_autoIndent;
 extern int    g_gap;
 extern UINT   g_tabHeight;       /* en twips, 0 = police UI */
+extern UINT   g_treeRowPad;      /* air vertical des lignes de l'arbre (px) */
 extern WCHAR  g_tabFace[LF_FACESIZE];
 extern DWORD  g_tabEffects;
 extern int    g_loadAppend;      /* doc_load_from : ajouter au document */

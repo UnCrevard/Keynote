@@ -51,6 +51,7 @@ int    g_loadAppend = 0;  /* doc_load_from : ajouter au document */
 WCHAR  g_tabFace[LF_FACESIZE];
 
 UINT   g_tabHeight;       /* en twips, 0 = police UI */
+UINT   g_treeRowPad = 8;  /* air vertical des lignes de l'arbre (px) */
 DWORD  g_tabEffects;
 
 HFONT  g_hTabFont;

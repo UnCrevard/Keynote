@@ -146,6 +146,18 @@ LRESULT CALLBACK prefs_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
                 }
             }
             return 0;
+        case IDP_ROWPAD:
+            if (HIWORD(w) == CBN_SELCHANGE) {
+                static const int vals[] = { 0, 2, 4, 6, 8, 10, 12, 16 };
+                int idx = (int)SendMessageW(GetDlgItem(h, IDP_ROWPAD),
+                    CB_GETCURSEL, 0, 0);
+                if (idx >= 0 && idx < 8) {
+                    g_treeRowPad = (UINT)vals[idx];
+                    tree_prefs_apply();
+                    prefs_save();
+                }
+            }
+            return 0;
         case IDP_DARK:
         case IDP_DARKLBL: {
             HWND cb = GetDlgItem(h, IDP_DARK);
@@ -317,8 +329,27 @@ void settings_open(void)
     prefs_ctl(g_hPrefs, L"BUTTON", L"Reinitialiser",
         WS_TABSTOP | BS_OWNERDRAW, 234, 530, 200, 28, IDP_TABRESET);
 
+    prefs_ctl(g_hPrefs, L"STATIC", L"Hauteur de ligne arbre :",
+        0, 24, 566, 180, 18, 0);
+    c = prefs_ctl(g_hPrefs, L"COMBOBOX", L"",
+        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+        214, 562, 120, 200, IDP_ROWPAD);
+    {
+        static const int vals[] = { 0, 2, 4, 6, 8, 10, 12, 16 };
+        FN_SETWINDOWTHEME swt = theme_set_window_theme();
+        WCHAR buf[8];
+        int i, sel = 0;
+        if (swt && g_dark) swt(c, L"DarkMode_CFD", NULL);
+        for (i = 0; i < 8; i++) {
+            swprintf(buf, 8, L"+%d px", vals[i]);
+            SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)buf);
+            if (vals[i] == (int)g_treeRowPad) sel = i;
+        }
+        SendMessageW(c, CB_SETCURSEL, (WPARAM)sel, 0);
+    }
+
     prefs_ctl(g_hPrefs, L"BUTTON", L"Fermer",
-        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 588, 98, 30, IDCANCEL);
+        WS_TABSTOP | BS_DEFPUSHBUTTON, 336, 600, 98, 30, IDCANCEL);
 
     EnableWindow(g_hMain, FALSE);
     ShowWindow(g_hPrefs, SW_SHOW);
@@ -404,6 +435,7 @@ void prefs_save(void)
     WritePrivateProfileStringW(L"tree", L"FontFace", g_treeFace, g_iniPath);
     prefs_put_uint(L"tree", L"FontHeight",  g_treeHeight);
     prefs_put_uint(L"tree", L"FontEffects", g_treeEffects);
+    prefs_put_uint(L"tree", L"RowPad", g_treeRowPad);
     WritePrivateProfileStringW(L"tab", L"FontFace", g_tabFace, g_iniPath);
     prefs_put_uint(L"tab", L"FontHeight",  g_tabHeight);
     prefs_put_uint(L"tab", L"FontEffects", g_tabEffects);
@@ -446,6 +478,7 @@ void prefs_load(void)
     g_treeFace[0] = 0;
     g_treeHeight = 0;
     g_treeEffects = 0;
+    g_treeRowPad = 8;
     g_backupDir[0] = 0;
     g_autoIndent = TRUE;
     g_winX = CW_USEDEFAULT;
@@ -491,6 +524,7 @@ void prefs_load(void)
     g_treeHeight = prefs_get_uint(L"tree", L"FontHeight", 0);
     g_treeEffects = prefs_get_uint(L"tree", L"FontEffects", 0);
     prefs_get_str(L"tree", L"FontFace", g_treeFace);
+    g_treeRowPad = prefs_get_uint(L"tree", L"RowPad", 8);
     g_tabHeight = prefs_get_uint(L"tab", L"FontHeight", 0);
     g_tabEffects = prefs_get_uint(L"tab", L"FontEffects", 0);
     prefs_get_str(L"tab", L"FontFace", g_tabFace);
@@ -571,12 +605,27 @@ void prefs_font(void)
     ReleaseDC(NULL, hdc);
 
     memset(&lf, 0, sizeof(lf));
-    lf.lfHeight = g_defHeight ? -MulDiv((LONG)g_defHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
-    lf.lfWeight = (g_defEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
-    lf.lfItalic = (g_defEffects & CFE_ITALIC) ? TRUE : FALSE;
-    lf.lfUnderline = (g_defEffects & CFE_UNDERLINE) ? TRUE : FALSE;
-    lf.lfStrikeOut = (g_defEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
-    if (g_defFace[0]) lstrcpynW(lf.lfFaceName, g_defFace, LF_FACESIZE);
+    if (g_defFace[0]) {
+        lf.lfHeight = g_defHeight ? -MulDiv((LONG)g_defHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+        lf.lfWeight = (g_defEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+        lf.lfItalic = (g_defEffects & CFE_ITALIC) ? TRUE : FALSE;
+        lf.lfUnderline = (g_defEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+        lf.lfStrikeOut = (g_defEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+        lstrcpynW(lf.lfFaceName, g_defFace, LF_FACESIZE);
+    } else if (g_hEdit) {
+        CHARFORMAT2W cf;
+        memset(&cf, 0, sizeof(cf));
+        cf.cbSize = sizeof(cf);
+        SendMessageW(g_hEdit, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+        if (cf.szFaceName[0]) {
+            lf.lfHeight = cf.yHeight ? -MulDiv(cf.yHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
+            lf.lfWeight = (cf.dwEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
+            lf.lfItalic = (cf.dwEffects & CFE_ITALIC) ? TRUE : FALSE;
+            lf.lfUnderline = (cf.dwEffects & CFE_UNDERLINE) ? TRUE : FALSE;
+            lf.lfStrikeOut = (cf.dwEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
+            lstrcpynW(lf.lfFaceName, cf.szFaceName, LF_FACESIZE);
+        }
+    }
 
     memset(&chf, 0, sizeof(chf));
     chf.lStructSize = sizeof(chf);
@@ -746,7 +795,7 @@ void tree_prefs_apply(void)
         TEXTMETRICW tm;
         GetTextMetricsW(dc, &tm);
         TreeView_SetItemHeight(g_hTree,
-            tm.tmHeight + tm.tmExternalLeading + TREE_ROWPAD);
+            tm.tmHeight + tm.tmExternalLeading + (int)g_treeRowPad);
         SelectObject(dc, of);
         ReleaseDC(g_hTree, dc);
     }
@@ -765,13 +814,9 @@ void tree_prefs_font(void)
     ReleaseDC(NULL, hdc);
 
     memset(&lf, 0, sizeof(lf));
-    lf.lfHeight = g_treeHeight ? -MulDiv((LONG)g_treeHeight, dpi, 1440) : -MulDiv(11, dpi, 72);
-    lf.lfWeight = (g_treeEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
-    lf.lfItalic = (g_treeEffects & CFE_ITALIC) ? TRUE : FALSE;
-    lf.lfUnderline = (g_treeEffects & CFE_UNDERLINE) ? TRUE : FALSE;
-    lf.lfStrikeOut = (g_treeEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
-    lf.lfCharSet = DEFAULT_CHARSET;
-    if (g_treeFace[0]) lstrcpynW(lf.lfFaceName, g_treeFace, LF_FACESIZE);
+    if (!GetObjectW(g_hTreeFont ? g_hTreeFont : g_hUiFont,
+            sizeof(LOGFONTW), &lf))
+        lf.lfHeight = -MulDiv(11, dpi, 72);
 
     memset(&chf, 0, sizeof(chf));
     chf.lStructSize = sizeof(chf);
@@ -804,14 +849,9 @@ void tab_prefs_font(void)
     ReleaseDC(NULL, hdc);
 
     memset(&lf, 0, sizeof(lf));
-    lf.lfHeight = g_tabHeight ? -MulDiv((LONG)g_tabHeight, dpi, 1440)
-                              : -MulDiv(11, dpi, 72);
-    lf.lfWeight = (g_tabEffects & CFE_BOLD) ? FW_BOLD : FW_NORMAL;
-    lf.lfItalic = (g_tabEffects & CFE_ITALIC) ? TRUE : FALSE;
-    lf.lfUnderline = (g_tabEffects & CFE_UNDERLINE) ? TRUE : FALSE;
-    lf.lfStrikeOut = (g_tabEffects & CFE_STRIKEOUT) ? TRUE : FALSE;
-    lf.lfCharSet = DEFAULT_CHARSET;
-    if (g_tabFace[0]) lstrcpynW(lf.lfFaceName, g_tabFace, LF_FACESIZE);
+    if (!GetObjectW(g_hTabFont ? g_hTabFont : g_hUiFont,
+            sizeof(LOGFONTW), &lf))
+        lf.lfHeight = -MulDiv(11, dpi, 72);
 
     memset(&chf, 0, sizeof(chf));
     chf.lStructSize = sizeof(chf);
