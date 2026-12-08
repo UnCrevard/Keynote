@@ -70,7 +70,7 @@ Tous les fichiers de code sont dans `src/` :
   par book. Section `SET_MAGIC` (defBk, defText, treeBk, treeText).
   Ecrire toujours en KNT3 ; lire les 3 versions.
 - **Import `.knt`** (KeyNote 1.6.5) : fichier texte GFKNT (`GFKNT 1`/`2`),
-  refuse si chiffre (`GFKNE`), notes importees en lecture seule (`n->ro`).
+  refuse si chiffre (`GFKNE`).
 - **`mininote.ini`** : tous les reglages (dossier courant de l'exe), dont
   MRU, couleurs par defaut notes/arbre, police UI/onglets/arbre, dark mode
   (-1 = suit le systeme), dossier de sauvegarde des versions (illimitees).
@@ -107,8 +107,17 @@ Tous les fichiers de code sont dans `src/` :
 
 ## 8. Etat / reste a faire
 
-- Derniers ajouts : drag note vers autre onglet (bulle de titre suit le
-  curseur), Makefile nettoye, CI verte, toolbar modernisee.
+- Derniers ajouts : onglets compacts (NM_CUSTOMDRAW plein repaint,
+  TCM_SETMINTABWIDTH 0 + TCS_RAGGEDRIGHT, barre d'accent en haut de
+  l'onglet actif), position/taille fenetre sauvees a la fermeture (INI
+  `[window]`, restore valide par MonitorFromRect) + instance unique
+  (mutex `MiniNote.Instance`), lecture seule supprimee (bit2 du format
+  lu/preserve pour compat, plus jamais applique), padding interieur
+  editeur (EM_SETRECT) et arbre (indent 24 + hauteur de ligne), boites
+  de police pre-remplies avec la police en cours (defaut notes via
+  EM_GETCHARFORMAT, arbre/onglets via police active, fallback UI),
+  reglage "Hauteur de ligne arbre" (combo 0-16 px, INI `[tree] RowPad`,
+  applique en direct via tree_prefs_apply).
 - Idees non faites : impression/export PDF, recherche multi-onglets,
   undo sur l'arbre, liens inter-notes, auto-save periodique, chiffrement.
 - Tradeoffs connus : mnemoniques Alt perdus (menubar custom) ; menu Fermer
