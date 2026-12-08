@@ -943,7 +943,8 @@ void tb_button_draw(DRAWITEMSTRUCT *d)
 static int g_dropBook = -1;
 
 /* Onglets : dessin d'un item (custom draw) ; la largeur reste calculee
-   par le controle d'apres le texte, on ne change que les couleurs.      */
+   par le controle d'apres le texte, on ne change que les couleurs.
+   Texte clippe au rect : jamais de debordement sur l'onglet voisin.   */
 static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
 {
     WCHAR txt[128];
@@ -953,13 +954,13 @@ static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
     HBRUSH br;
 
     cf = (HFONT)SendMessageW(htab, WM_GETFONT, 0, 0);
-    of = (HFONT)SelectObject(dc, (sel && g_hUiFontBold) ? g_hUiFontBold : cf);
+    of = (HFONT)SelectObject(dc, cf);
     FillRect(dc, &rc, g_hbrMain);
     if (sel) {
         RECT bar;
         FillRect(dc, &rc, g_hbrTabSel);
         bar = rc;
-        bar.bottom = bar.top + 4;
+        bar.bottom = bar.top + 6;
         FillRect(dc, &bar, g_hbrAccent);
     }
     if (g_dragTree && g_dropBook == i) {
@@ -976,7 +977,11 @@ static void tab_item_paint(HWND htab, HDC dc, int i, RECT rc)
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, sel ? (g_dark ? RGB(250, 250, 250) : RGB(0, 0, 0))
                              : (g_dark ? RGB(150, 150, 150) : RGB(85, 85, 85)));
-        DrawTextW(dc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SaveDC(dc);
+        IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+        DrawTextW(dc, txt, -1, &rc,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        RestoreDC(dc, -1);
     }
     SelectObject(dc, of);
 }
