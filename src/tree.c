@@ -555,8 +555,17 @@ void note_delete(void)
 
     h = TreeView_GetSelection(g_hTree);
     if (!h) h = TreeView_GetRoot(g_hTree);
-    if (h) TreeView_SelectItem(g_hTree, h);
-    else note_show(NULL);
+    if (h) {
+        NOTE *next = tree_note_from_item(h);
+        if (next) {
+            TreeView_SelectItem(g_hTree, h);
+            note_show(next);
+        } else {
+            note_show(NULL);
+        }
+    } else {
+        note_show(NULL);
+    }
 
     g_dirty = TRUE;
     update_title();
