@@ -38,6 +38,7 @@
 #define KNT_MAGIC   "KNT1"
 #define KNT_MAGIC2  "KNT2"
 #define KNT_MAGIC3  "KNT3"
+#define KNT_MAGIC4  "KNT4"
 #define SET_MAGIC   "SET1"
 #define MRU_MAX     20
 #define IDM_MRU_FIRST 300
@@ -185,7 +186,7 @@ int in_bytes(INBUF *in, const BYTE **p, UINT n);
 void tabs_rebuild(void);
 void doc_clear(void);
 void doc_new(void);
-void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr);
+void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr, NOTE *sel, UINT *selIdx);
 void version_backup(const WCHAR *path);
 BOOL doc_save_to(const WCHAR *path);
 BOOL doc_load_from(const WCHAR *path);

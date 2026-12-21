@@ -152,12 +152,14 @@ void doc_new(void)
     update_title();
 }
 
-void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
+void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr, NOTE *sel, UINT *selIdx)
 {
     UINT idx = (*ctr)++;
     UINT utfLen;
     char *utf;
     NOTE *c;
+
+    if (sel && n == sel && selIdx) *selIdx = idx;
 
     ob_u32(ob, parentIdx);
 
@@ -170,8 +172,10 @@ void ser_note(OUTBUF *ob, NOTE *n, UINT parentIdx, UINT *ctr)
     ob_u32(ob, n->rtfLen);
     ob_put(ob, n->rtf, n->rtfLen);
     ob_u32(ob, (UINT)n->bg);
+    ob_u32(ob, (UINT)n->selStart);
+    ob_u32(ob, (UINT)n->selEnd);
 
-    for (c = n->firstChild; c; c = c->next) ser_note(ob, c, idx, ctr);
+    for (c = n->firstChild; c; c = c->next) ser_note(ob, c, idx, ctr, sel, selIdx);
 }
 
 /* Versionnage illimite : apres chaque sauvegarde, copie horodatee du fichier
@@ -211,7 +215,7 @@ BOOL doc_save_to(const WCHAR *path)
     if (g_curBook >= 0) tree_save_state();
 
     memset(&ob, 0, sizeof(ob));
-    ob_put(&ob, KNT_MAGIC3, 4);
+    ob_put(&ob, KNT_MAGIC4, 4);
     ob_u32(&ob, (UINT)g_nBooks);
 
     for (i = 0; i < g_nBooks; i++) {
@@ -227,7 +231,12 @@ BOOL doc_save_to(const WCHAR *path)
 
         cnt = (UINT)note_count(&b->root);
         ob_u32(&ob, cnt);
-        for (n = b->root.firstChild; n; n = n->next) ser_note(&ob, n, NO_PARENT, &ctr);
+        {
+            UINT selIdx = NO_PARENT;
+            for (n = b->root.firstChild; n; n = n->next)
+                ser_note(&ob, n, NO_PARENT, &ctr, b->sel, &selIdx);
+            ob_u32(&ob, selIdx);
+        }
         ob_u32(&ob, (UINT)b->treeBk);
         ob_u32(&ob, (UINT)b->treeText);
     }
@@ -270,7 +279,7 @@ BOOL doc_load_from(const WCHAR *path)
     UINT docSet[4];
     BOOL hasSet = FALSE;
     BOOK **books = NULL;
-    int nbooks = 0, ok = 1, fmt2 = 0, fmt3 = 0;
+    int nbooks = 0, ok = 1, fmt2 = 0, fmt3 = 0, fmt4 = 0;
 
     if (!f) {
         MessageBoxW(g_hMain, L"Impossible d'ouvrir le fichier.", APP_NAME, MB_ICONERROR);
@@ -287,10 +296,11 @@ BOOL doc_load_from(const WCHAR *path)
     in.p = data; in.len = (size_t)sz; in.pos = 0;
     if (in.len < 8 ||
         (memcmp(in.p, KNT_MAGIC, 4) != 0 && memcmp(in.p, KNT_MAGIC2, 4) != 0 &&
-         memcmp(in.p, KNT_MAGIC3, 4) != 0))
+         memcmp(in.p, KNT_MAGIC3, 4) != 0 && memcmp(in.p, KNT_MAGIC4, 4) != 0))
         goto bad;
     fmt2 = (memcmp(in.p, KNT_MAGIC, 4) != 0);
-    fmt3 = (memcmp(in.p, KNT_MAGIC3, 4) == 0);
+    fmt3 = (memcmp(in.p, KNT_MAGIC3, 4) == 0 || memcmp(in.p, KNT_MAGIC4, 4) == 0);
+    fmt4 = (memcmp(in.p, KNT_MAGIC4, 4) == 0);
     in.pos = 4;
     if (!in_u32(&in, &nBooks) || nBooks == 0 || nBooks > 4096) goto bad;
 
@@ -347,11 +357,25 @@ BOOL doc_load_from(const WCHAR *path)
                     }
                 }
 
+                if (ok && fmt4) {
+                    UINT ss = 0, se = 0;
+                    if (!in_u32(&in, &ss) || !in_u32(&in, &se)) ok = 0;
+                    else { n->selStart = (LONG)ss; n->selEnd = (LONG)se; }
+                }
+
                 if (ok) {
                     if (parentIdx == NO_PARENT) note_link_child(&b->root, n);
                     else note_link_child(arr[parentIdx], n);
                 } else {
                     note_free(n);
+                }
+            }
+            if (ok && fmt4) {
+                UINT selIdx = NO_PARENT;
+                if (!in_u32(&in, &selIdx)) ok = 0;
+                else if (selIdx != NO_PARENT) {
+                    if (selIdx < noteCount) b->sel = arr[selIdx];
+                    else ok = 0;
                 }
             }
             free(arr);
@@ -476,7 +500,7 @@ void tab_export(void)
     if (!GetSaveFileNameW(&ofn)) return;
 
     memset(&ob, 0, sizeof(ob));
-    ob_put(&ob, KNT_MAGIC3, 4);
+    ob_put(&ob, KNT_MAGIC4, 4);
     ob_u32(&ob, 1);
     utf = wide_to_utf8(b->name, &utfLen);
     ob_u32(&ob, utfLen);
@@ -484,8 +508,12 @@ void tab_export(void)
     free(utf);
     cnt = (UINT)note_count(&b->root);
     ob_u32(&ob, cnt);
-    for (n = b->root.firstChild; n; n = n->next)
-        ser_note(&ob, n, NO_PARENT, &ctr);
+    {
+        UINT selIdx = NO_PARENT;
+        for (n = b->root.firstChild; n; n = n->next)
+            ser_note(&ob, n, NO_PARENT, &ctr, b->sel, &selIdx);
+        ob_u32(&ob, selIdx);
+    }
     ob_u32(&ob, (UINT)b->treeBk);
     ob_u32(&ob, (UINT)b->treeText);
     ob_put(&ob, SET_MAGIC, 4);
