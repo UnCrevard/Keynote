@@ -7,6 +7,9 @@ Petit logiciel de prise de notes hierarchique pour Windows, ecrit en **C / Win32
 - **Arbre** : dans chaque carnet, les notes sont organisees en arborescence
   (notes et sous-notes, renommage en place avec F2, menu contextuel clic droit).
 - **Editeur RTF** (RichEdit) : gras, italique, souligne, couleurs, polices...
+- **Recherche globale** : toutes les occurrences dans tous les onglets
+  (casse ignoree), affichees dans une liste ; clic ou F3 / Maj+F3 pour
+  naviguer ; remplacement a l'unite ou global (tous onglets).
 - **Barre d'outils** : police et taille en cours, styles (gras/italique/souligne/
   barre), alignement gauche/centre/droite et boutons de couleur (encre et fond
   du texte selectionne), synchronises avec la selection.
@@ -64,6 +67,7 @@ Lancer `build-msvc.bat` depuis un *Developer Command Prompt*.
 | Gras / Italique / Souligne | Ctrl+B / Ctrl+I / Ctrl+U |
 | Renommer une note     | F2            |
 | Supprimer une note    | Suppr         |
+| Occurrence suivante / precedente (recherche) | F3 / Maj+F3 |
 | Renommer un onglet    | double-clic sur l'onglet |
 
 ## Format .notes
@@ -71,7 +75,7 @@ Lancer `build-msvc.bat` depuis un *Developer Command Prompt*.
 Binaire petit-boutiste :
 
 ```
-"KNT1"                     magique (4 octets)
+"KNT4"                     magique (4 octets ; lecture KNT1/KNT2/KNT3 aussi)
 u32                        nombre d'onglets
 par onglet :
   u32 len + octets         nom de l'onglet (UTF-8, terminateur inclus)
@@ -80,10 +84,15 @@ par onglet :
     u32                    index du parent dans l'ordre de serialisation
                            (0xFFFFFFFF = racine de l'onglet)
     u32 len + octets       titre (UTF-8, terminateur inclus)
-    u32                    1 si noeud deroule, 0 sinon
+    u32                    flags (bit0 = deroule, bit3 = fond propre)
     u32 len + octets       contenu RTF brut de la note
-"SET1"                     bloc optionnel de couleurs du document (20 octets ;
-u32                        ignore par les anciennes versions)
+    u32                    couleur de fond de la note (COLORREF)
+    u32                    position du curseur debut (selStart)
+    u32                    position du curseur fin (selEnd)
+  u32                      index de la note active (0xFFFFFFFF = aucune)
+  u32                      couleur de fond de l'arbre (COLORREF)
+  u32                      couleur du texte de l'arbre (COLORREF)
+"SET1"                     bloc optionnel de couleurs par defaut (20 octets)
 u32                        couleur de fond des notes (COLORREF)
 u32                        couleur du texte des notes (COLORREF)
 u32                        couleur de fond de l'arbre (COLORREF)
@@ -93,5 +102,4 @@ u32                        couleur du texte de l'arbre (COLORREF)
 ## Limitations connues
 
 - Pas de glisser-deposer dans l'arbre (a venir).
-- Pas de recherche globale.
 - Une seule fenetre / un seul document .notes a la fois.

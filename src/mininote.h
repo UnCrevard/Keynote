@@ -80,13 +80,12 @@ typedef HRESULT (WINAPI *FN_SETWINDOWTHEME)(HWND, LPCWSTR, LPCWSTR);
 #define FIND_CLASS  L"MiniNoteFind"
 #define IDF_FIND    520
 #define IDF_REPL    521
-#define IDF_CASE    522
-#define IDF_CASEL   523
 #define IDF_NEXT    524
 #define IDF_PREV    525
 #define IDF_REPL1   526
 #define IDF_REPLALL 527
-#define IDF_DOC     528
+#define IDF_LIST    529
+#define IDF_PREV2   530
 #define FILE_FILTER L"Carnet de notes (*.notes)\0*.notes\0Anciens fichiers (*.knt)\0*.knt\0Tous les fichiers (*.*)\0*.*\0"
 #define NOTES_FILTER L"Fichiers MiniNote (*.notes)\0*.notes\0Tous les fichiers (*.*)\0*.*\0"
 enum {
@@ -103,7 +102,8 @@ enum {
     IDM_FMT_RESET,
     IDM_VIEW_WRAP,
     IDM_ABOUT,
-    IDM_PREF_DIALOG
+    IDM_PREF_DIALOG,
+    IDM_FIND_NEXT, IDM_FIND_PREV
 };
 enum {
     IDT_FONT = 110, IDT_SIZE, IDT_BOLD, IDT_ITAL, IDT_UND, IDT_STRIKE,
@@ -202,7 +202,9 @@ HWND prefs_ctl(HWND parent, const WCHAR *cls, const WCHAR *txt, DWORD style, int
 void settings_open(void);
 WCHAR *edit_full_text(int *lenOut);
 int find_from(const WCHAR *text, int len, int from, BOOL down, BOOL matchCase, const WCHAR *what);
-BOOL do_find(HWND hDlg, BOOL down);
+void find_search(HWND hDlg);
+void find_step(int delta);
+void find_reset(void);
 void do_replace(HWND hDlg);
 void do_replace_all(HWND hDlg);
 LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM w, LPARAM l);

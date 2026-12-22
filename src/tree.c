@@ -354,6 +354,7 @@ void tab_delete(void)
     if (MessageBoxW(g_hMain, L"Supprimer cet onglet et toutes ses notes ?",
         APP_NAME, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
 
+    find_reset();
     i = g_curBook;
     TabCtrl_DeleteItem(g_hTab, i);
     book_free(b);
@@ -544,6 +545,7 @@ void note_delete(void)
     if (MessageBoxW(g_hMain, L"Supprimer cette note et toutes ses sous-notes ?",
         APP_NAME, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
 
+    find_reset();
     if (b->sel && note_in_subtree(n, b->sel)) b->sel = NULL;
     g_curNote = NULL;
 

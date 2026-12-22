@@ -119,6 +119,7 @@ int in_bytes(INBUF *in, const BYTE **p, UINT n)
 void doc_clear(void)
 {
     int i;
+    find_reset();
     for (i = 0; i < g_nBooks; i++) book_free(g_books[i]);
     free(g_books);
     g_books = NULL;

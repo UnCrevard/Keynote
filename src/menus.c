@@ -352,6 +352,8 @@ void build_accel(void)
         { FVIRTKEY | FALT,            VK_DOWN,   IDM_NOTE_DOWN },
         { FVIRTKEY | FALT,            VK_LEFT,   IDM_NOTE_LEFT },
         { FVIRTKEY | FALT,            VK_RIGHT,  IDM_NOTE_RIGHT },
+        { FVIRTKEY,                   VK_F3,     IDM_FIND_NEXT },
+        { FVIRTKEY | FSHIFT,          VK_F3,     IDM_FIND_PREV },
     };
     g_hAccel = CreateAcceleratorTableW(acc, sizeof(acc) / sizeof(acc[0]));
 }

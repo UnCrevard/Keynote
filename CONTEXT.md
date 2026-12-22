@@ -13,8 +13,10 @@ encodage source). Le depot s'appelle `UnCrevard/Keynote`.
 - Onglets ; chaque onglet = un "book" contenant un arbre de notes ; chaque
   note = du RTF (RichEdit `RICHEDIT50W` via Msftedit.dll).
 - Fonctions : styles (gras/italique/souligne/barre, encre/fond, police),
-  alignement, palette de presets, recherche/remplacer (note ou tout l'onglet),
-  MRU (20 fichiers, greyes si introuvables, clic droit = retirer), mode
+  alignement, palette de presets, recherche/remplacer globale (tous onglets,
+  casse ignoree, liste de resultats cliquable, F3/Maj+F3 pour naviguer,
+  remplacer a l'unite ou global), MRU (20 fichiers, greyes si introuvables,
+  clic droit = retirer), mode
   sombre/clair (suivi systeme ou reglage), liens cliquables (clic + menu
   contextuel), auto-indentation, duplicate ligne (Ctrl+D), word wrap
   (Ctrl+W), sauvegardes versionnees dans un dossier choisi, import KeyNote
@@ -50,9 +52,12 @@ Tous les fichiers de code sont dans `src/` :
   bulle de drag `DRAGTIP_CLASS`), layout, prompts, wWinMain.
 - `doc.c` — format .notes (KNT1/KNT2/KNT3), MRU, import/export, knt_import,
   versionning, cmd_save/save_as, confirm_discard.
-- `edit.c` — editeur, liens, recherche/remplacer (RichEdit cache
-  `g_hFindEdit` pour les notes non affichees, case IDF_DOC « Dans tout
-  l'onglet »), palette, formatage fmt_*, clipboard, auto-indent.
+- `edit.c` — editeur, liens, recherche/remplacer globale (RichEdit cache
+  `g_hFindEdit` pour lire les notes non affichees ; liste de resultats
+  `g_results` ; textes lus via EM_GETTEXTRANGE pour rester dans le repere
+  interne RichEdit `\r`, jamais GetWindowText qui convertit en `\r\n` et
+  decale les indices de selection), palette, formatage fmt_*, clipboard,
+  auto-indent.
 - `tree.c` — notes/arbre/onglets, drag & drop interne, stream RTF
   (stream_in_cb/stream_out_cb), note_show/note_capture.
 - `menus.c` — barre de menus custom (owner-draw, hot tracking, hook
@@ -63,12 +68,13 @@ Tous les fichiers de code sont dans `src/` :
 
 ## 4. Formats de donnees
 
-- **`.notes`** (binaire) : magic `KNT1`/`KNT2`/`KNT3`. Par note : parentIdx
-  u32, titre UTF-8, flags u32 (bit1=expanded, bit2=lecture seule, ignore
-  depuis la suppression de la fonction, bit4/8=hasBg selon version),
-  rtfLen+RTF, bg u32 (fmt2+). `KNT3` ajoute treeBk/treeText u32
-  par book. Section `SET_MAGIC` (defBk, defText, treeBk, treeText).
-  Ecrire toujours en KNT3 ; lire les 3 versions.
+- **`.notes`** (binaire) : magic `KNT1`/`KNT2`/`KNT3`/`KNT4`. Par note :
+  parentIdx u32, titre UTF-8, flags u32 (bit0=expanded, bit2=lecture seule,
+  ignore depuis la suppression de la fonction, bit3=hasBg), rtfLen+RTF,
+  bg u32 (fmt2+), selStart/selEnd u32 (KNT4+). `KNT3` ajoute treeBk/treeText
+  u32 par book ; `KNT4` ajoute selIdx u32 (note active) par book après les
+  notes. Section `SET_MAGIC` (defBk, defText, treeBk, treeText).
+  Ecrire toujours en KNT4 ; lire les 4 versions.
 - **Import `.knt`** (KeyNote 1.6.5) : fichier texte GFKNT (`GFKNT 1`/`2`),
   refuse si chiffre (`GFKNE`).
 - **`mininote.ini`** : tous les reglages (dossier courant de l'exe), dont
@@ -89,8 +95,11 @@ Tous les fichiers de code sont dans `src/` :
 - Chaines FR **sans accents** ; helpers `xmalloc/xrealloc/xwcsdup` ; params
   WndProc `w`/`l` ; pas de commentaires superflus (les commentaires existants
   sont en FR).
-- IDs : menu Fichier IDM_*, toolbar IDT_* (IDT_PAL0..9 palette), IDF_FIND 520
-  → IDF_DOC 528 (recherche). Prochain libre : 529.
+- IDs : menu Fichier IDM_*, toolbar IDT_* (IDT_PAL0..9 palette), recherche
+  IDF_FIND 520 / IDF_REPL 521 / IDF_NEXT 524 (Rechercher) / IDF_PREV 525
+  (Suivant) / IDF_REPL1 526 / IDF_REPLALL 527 / IDF_LIST 529 (liste de
+  resultats) / IDF_PREV2 530 (Precedent) ; IDM_FIND_NEXT/PREV pour F3/Maj+F3
+  (accelerateurs menus.c). Prochains libres : 522/523/528, 531+.
 - IDs ad-hoc menus contextuels : 9001/9002 (liens), 9201-9203 (arbre).
 - UI moderne : owner-draw + hover/pressed arrondis (tb_btn_proc, g_tbHot),
   accent Windows (`ui_accent_color` via registre DWM), DWM dark titlebar,

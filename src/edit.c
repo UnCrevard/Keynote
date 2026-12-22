@@ -1,4 +1,5 @@
 #include "mininote.h"
+#include <windowsx.h>
 
 static HWND g_hFindEdit;   /* RichEdit cache : recherche dans toutes les notes */
 
@@ -11,18 +12,32 @@ void set_edit_bg(COLORREF c)
 /* ------------------------------------------------------------------ */
 
 /* Boite de dialogue Rechercher / Remplacer                            */
-WCHAR *edit_full_text(int *lenOut)
+/* Texte integral d'un RichEdit dans son repère interne (fins de
+ * paragraphe = '\r'), coherent avec EM_EXSETSEL/EM_EXGETSEL.
+ * GetWindowText convertit en '\r\n' et decale les indices.            */
+static WCHAR *edit_text_all(HWND edit, int *lenOut)
 {
     int n;
     WCHAR *buf;
+    TEXTRANGEW tr;
 
-    if (!g_hEdit) return NULL;
-    n = GetWindowTextLengthW(g_hEdit);
-    buf = xmalloc(((size_t)n + 1) * sizeof(WCHAR));
-    GetWindowTextW(g_hEdit, buf, n + 1);
-    buf[n] = 0;
-    if (lenOut) *lenOut = n;
+    if (!edit) return NULL;
+    n = (int)SendMessageW(edit, WM_GETTEXTLENGTH, 0, 0);
+    if (n < 0) n = 0;
+    buf = xmalloc(((size_t)n + 2) * sizeof(WCHAR));
+    buf[0] = 0;
+    tr.chrg.cpMin = 0;
+    tr.chrg.cpMax = n;
+    tr.lpstrText = buf;
+    SendMessageW(edit, EM_GETTEXTRANGE, 0, (LPARAM)&tr);
+    buf[n + 1] = 0;
+    if (lenOut) *lenOut = (int)lstrlenW(buf);
     return buf;
+}
+
+WCHAR *edit_full_text(int *lenOut)
+{
+    return edit_text_all(g_hEdit, lenOut);
 }
 
 /* Recherche `what` dans text a partir de `from` (avant/arriere) ;
@@ -109,17 +124,15 @@ static void find_edit_save(NOTE *n)
 
 static int find_edit_text(WCHAR **out)
 {
-    int n;
     WCHAR *buf;
+    int len = 0;
 
     *out = NULL;
-    n = GetWindowTextLengthW(g_hFindEdit);
-    if (n <= 0) return 0;
-    buf = xmalloc(((size_t)n + 1) * sizeof(WCHAR));
-    GetWindowTextW(g_hFindEdit, buf, n + 1);
-    buf[n] = 0;
+    if (!g_hFindEdit) return 0;
+    buf = edit_text_all(g_hFindEdit, &len);
+    if (len <= 0) { free(buf); return 0; }
     *out = buf;
-    return n;
+    return len;
 }
 
 /* Notes du book courant en ordre prefixe                                */
@@ -136,67 +149,21 @@ static void doc_flatten(NOTE *p, NOTE ***arr, int *n, int *cap)
     }
 }
 
-/* Cherche `what` dans les autres notes du book courant ; si trouve,
- * selectionne la note dans l'arbre puis le texte dans l'editeur.        */
-static BOOL doc_find(HWND hDlg, BOOL down, const WCHAR *what, BOOL matchCase)
-{
-    BOOK *b = cur_book();
-    NOTE **arr = NULL;
-    int n = 0, cap = 0, i, cur = -1, cnt;
-
-    (void)hDlg;
-    if (!b) return FALSE;
-    doc_flatten(&b->root, &arr, &n, &cap);
-    if (!n) { free(arr); return FALSE; }
-    for (i = 0; i < n; i++)
-        if (arr[i] == g_curNote) { cur = i; break; }
-    if (cur < 0) cur = down ? n - 1 : 0;
-    for (cnt = 1; cnt < n; cnt++) {
-        NOTE *cand;
-        WCHAR *text;
-        int len, found;
-        i = cur + (down ? cnt : -cnt);
-        if (i >= n) i -= n;
-        if (i < 0) i += n;
-        cand = arr[i];
-        if (!cand->hItem || !find_edit_load(cand)) continue;
-        len = find_edit_text(&text);
-        if (len <= 0) { free(text); continue; }
-        found = find_from(text, len, down ? 0 : len - 1, down, matchCase, what);
-        free(text);
-        if (found < 0) continue;
-        free(arr);
-        TreeView_SelectItem(g_hTree, cand->hItem);
-        {
-            CHARRANGE cr;
-            cr.cpMin = found;
-            cr.cpMax = found + lstrlenW(what);
-            SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
-            SendMessageW(g_hEdit, EM_SCROLLCARET, 0, 0);
-        }
-        SetFocus(g_hEdit);
-        return TRUE;
-    }
-    free(arr);
-    return FALSE;
-}
-
 /* Remplace toutes les occurrences dans une note non affichee            */
-static int doc_replace_in_note(NOTE *n, const WCHAR *what, const WCHAR *repl,
-                               BOOL matchCase)
+static int doc_replace_in_note(NOTE *n, const WCHAR *what, const WCHAR *repl)
 {
     int count = 0, rpos = 0;
+    int wlen = lstrlenW(what), rlen = lstrlenW(repl);
 
-    if (!n->hItem || !find_edit_load(n)) return 0;
+    if (!find_edit_load(n)) return 0;
     for (;;) {
         WCHAR *text;
-        int len, f, wlen, rlen;
+        int len, f;
         CHARRANGE cr;
-        wlen = lstrlenW(what);
-        rlen = lstrlenW(repl);
+
         len = find_edit_text(&text);
         if (len <= 0) { free(text); break; }
-        f = find_from(text, len, rpos, TRUE, matchCase, what);
+        f = find_from(text, len, rpos, TRUE, FALSE, what);
         free(text);
         if (f < 0) break;
         cr.cpMin = f;
@@ -210,48 +177,204 @@ static int doc_replace_in_note(NOTE *n, const WCHAR *what, const WCHAR *repl,
     return count;
 }
 
-BOOL do_find(HWND hDlg, BOOL down)
-{
-    CHARRANGE cr;
-    WCHAR what[256];
-    WCHAR *text;
-    int len, from, found;
-    BOOL matchCase;
+/* Resultat de recherche globale (tous onglets, casse ignoree).          */
+typedef struct {
+    int     bookIdx;    /* index de l'onglet                          */
+    int     noteIdx;    /* index de la note en preorder dans l'onglet */
+    NOTE   *note;
+    long    start, end; /* positions dans le texte de la note         */
+    WCHAR  *context;    /* libelle affiche dans la liste              */
+} FIND_RESULT;
 
-    if (!g_hEdit) return FALSE;
-    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
-    if (!what[0]) return FALSE;
-    matchCase = IsDlgButtonChecked(hDlg, IDF_CASE) == BST_CHECKED;
-    text = edit_full_text(&len);
-    if (!text) return FALSE;
-    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
-    from = down ? cr.cpMax : cr.cpMin - 1;
-    found = find_from(text, len, from, down, matchCase, what);
-    if (found < 0)
-        found = down ? find_from(text, len, 0, TRUE, matchCase, what)
-                     : find_from(text, len, len - 1, FALSE, matchCase, what);
-    free(text);
-    if (found < 0 && IsDlgButtonChecked(hDlg, IDF_DOC) == BST_CHECKED
-        && doc_find(hDlg, down, what, matchCase))
-        return TRUE;
-    if (found < 0) {
-        MessageBoxW(hDlg, L"Introuvable.", APP_NAME, MB_ICONINFORMATION);
-        return FALSE;
+static FIND_RESULT *g_results = NULL;
+static int g_count = 0;                 /* nombre de resultats        */
+static int g_cur = -1;                  /* resultat courant           */
+static WCHAR g_lastTerm[256] = L"";
+
+void find_reset(void)
+{
+    int i;
+
+    for (i = 0; i < g_count; i++) free(g_results[i].context);
+    free(g_results);
+    g_results = NULL;
+    g_count = 0;
+    g_cur = -1;
+}
+
+/* Ajoute un resultat ; prend possession de `context` (chaine allouee).  */
+static void results_push(int bookIdx, int noteIdx, NOTE *n,
+                         long start, long end, WCHAR *context)
+{
+    g_results = xrealloc(g_results,
+        sizeof(FIND_RESULT) * (size_t)(g_count + 1));
+    g_results[g_count].bookIdx = bookIdx;
+    g_results[g_count].noteIdx = noteIdx;
+    g_results[g_count].note = n;
+    g_results[g_count].start = start;
+    g_results[g_count].end = end;
+    g_results[g_count].context = context;
+    g_count++;
+}
+
+/* Libelle "onglet/note : ...extrait..." avec sauts de ligne a plat.     */
+static WCHAR *find_context(BOOK *b, NOTE *n, const WCHAR *text, int len,
+                           int start, int end)
+{
+    WCHAR tmp[512];
+    int s = start - 30, e = end + 30, i, j;
+    const WCHAR *bt = b->name ? b->name : L"";
+    const WCHAR *nt = n->title ? n->title : L"";
+
+    if (s < 0) s = 0;
+    if (e > len) e = len;
+    _snwprintf(tmp, 500, L"%s/%s : ", bt, nt);
+    tmp[499] = 0;
+    j = (int)lstrlenW(tmp);
+    for (i = s; i < e && j < 500; i++) {
+        WCHAR c = text[i];
+        tmp[j++] = (c == L'\r' || c == L'\n') ? L' ' : c;
     }
-    cr.cpMin = found;
-    cr.cpMax = found + lstrlenW(what);
+    tmp[j] = 0;
+    return xwcsdup(tmp);
+}
+
+/* Collecte toutes les occurrences de `what` dans tous les onglets.      */
+static void find_collect(const WCHAR *what)
+{
+    int bi, wlen;
+
+    find_reset();
+    wcsncpy(g_lastTerm, what, 255);
+    g_lastTerm[255] = 0;
+    if (!what[0] || !g_hEdit) return;
+    wlen = lstrlenW(what);
+    note_capture();   /* fige le contenu de la note affichee */
+    for (bi = 0; bi < g_nBooks; bi++) {
+        BOOK *b = g_books[bi];
+        NOTE **arr = NULL;
+        int n = 0, cap = 0, i;
+
+        doc_flatten(&b->root, &arr, &n, &cap);
+        for (i = 0; i < n; i++) {
+            NOTE *note = arr[i];
+            WCHAR *text;
+            int len, pos = 0;
+
+            if (!find_edit_load(note)) continue;
+            len = find_edit_text(&text);
+            if (len <= 0) { free(text); continue; }
+            for (;;) {
+                int f = find_from(text, len, pos, TRUE, FALSE, what);
+                if (f < 0) break;
+                results_push(bi, i, note, f, f + wlen,
+                    find_context(b, note, text, len, f, f + wlen));
+                pos = f + wlen;
+            }
+            free(text);
+        }
+        free(arr);
+    }
+}
+
+static void find_populate_list(HWND hDlg)
+{
+    HWND lb = GetDlgItem(hDlg, IDF_LIST);
+    int i;
+
+    ListBox_ResetContent(lb);
+    for (i = 0; i < g_count; i++)
+        ListBox_AddString(lb, g_results[i].context);
+}
+
+/* Navigue vers le resultat d'index `idx`.                               */
+static void find_goto(int idx)
+{
+    FIND_RESULT *r;
+    CHARRANGE cr;
+
+    if (idx < 0 || idx >= g_count) return;
+    r = &g_results[idx];
+    if (r->bookIdx != g_curBook && r->bookIdx >= 0 && r->bookIdx < g_nBooks) {
+        tree_save_state();
+        g_curBook = r->bookIdx;
+        TabCtrl_SetCurSel(g_hTab, g_curBook);
+        tree_rebuild();
+    }
+    if (r->note->hItem)
+        TreeView_SelectItem(g_hTree, r->note->hItem);
+    if (g_curNote != r->note)
+        note_show(r->note);
+    cr.cpMin = r->start;
+    cr.cpMax = r->end;
     SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
     SendMessageW(g_hEdit, EM_SCROLLCARET, 0, 0);
-    return TRUE;
+    g_cur = idx;
+    if (g_hFind)
+        ListBox_SetCurSel(GetDlgItem(g_hFind, IDF_LIST), idx);
+}
+
+/* Occurrence suivante (delta > 0) ou precedente (delta < 0), F3/Maj+F3. */
+void find_step(int delta)
+{
+    int idx;
+
+    if (g_count == 0) {
+        if (!g_lastTerm[0]) return;
+        find_collect(g_lastTerm);
+        if (g_hFind) find_populate_list(g_hFind);
+        if (g_count == 0) {
+            MessageBoxW(g_hFind ? g_hFind : g_hMain, L"Introuvable.",
+                APP_NAME, MB_ICONINFORMATION);
+            return;
+        }
+        find_goto(delta > 0 ? 0 : g_count - 1);
+        return;
+    }
+    idx = g_cur + delta;
+    if (idx < 0) idx = g_count - 1;
+    if (idx >= g_count) idx = 0;
+    find_goto(idx);
+}
+
+/* Bouton « Rechercher » : collecte globale + liste + premier resultat.  */
+void find_search(HWND hDlg)
+{
+    WCHAR what[256];
+
+    if (!g_hEdit) return;
+    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
+    if (!what[0]) return;
+    find_collect(what);
+    find_populate_list(hDlg);
+    if (g_count == 0) {
+        MessageBoxW(hDlg, L"Introuvable.", APP_NAME, MB_ICONINFORMATION);
+        return;
+    }
+    find_goto(0);
+}
+
+/* Index preorder d'une note dans son book (-1 si introuvable).          */
+static int note_index_of(BOOK *b, NOTE *target)
+{
+    NOTE **arr = NULL;
+    int n = 0, cap = 0, i, idx = -1;
+
+    if (!b || !target) return -1;
+    doc_flatten(&b->root, &arr, &n, &cap);
+    for (i = 0; i < n; i++)
+        if (arr[i] == target) { idx = i; break; }
+    free(arr);
+    return idx;
 }
 
 void do_replace(HWND hDlg)
 {
-    CHARRANGE cr;
     WCHAR what[256], repl[256];
-    WCHAR *text;
-    int len, f, wlen, rlen;
-    BOOL matchCase;
+    CHARRANGE cr;
+    int wlen, rlen, bookIdx, noteIdx, i, next = -1;
+    long start;
+    BOOL replaced = FALSE;
 
     if (!g_hEdit) return;
     GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
@@ -259,44 +382,61 @@ void do_replace(HWND hDlg)
     wlen = lstrlenW(what);
     rlen = lstrlenW(repl);
     if (!wlen) return;
-    matchCase = IsDlgButtonChecked(hDlg, IDF_CASE) == BST_CHECKED;
+
+    /* Remplace la selection courante si elle correspond a `what`.       */
     SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     if (cr.cpMax - cr.cpMin == wlen) {
-        text = edit_full_text(&len);
-        if (text) {
-            f = find_from(text + cr.cpMin, wlen, 0, TRUE, matchCase, what);
-            free(text);
-            if (f == 0) {
-                SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)repl);
-                cr.cpMax = cr.cpMin + rlen;
-                SendMessageW(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
-                g_dirty = TRUE;
-                update_title();
-            }
+        WCHAR *sel = xmalloc((size_t)(wlen + 1) * sizeof(WCHAR));
+        sel[0] = 0;
+        if (edit_range_text(&cr, sel, wlen + 1) &&
+            find_from(sel, wlen, 0, TRUE, FALSE, what) == 0) {
+            SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)repl);
+            g_dirty = TRUE;
+            update_title();
+            replaced = TRUE;
+        }
+        free(sel);
+    }
+
+    bookIdx = g_curBook;
+    noteIdx = note_index_of(cur_book(), g_curNote);
+    start = replaced ? (long)(cr.cpMin + rlen) : (long)cr.cpMax;
+
+    find_collect(what);
+    find_populate_list(hDlg);
+    if (g_count == 0) {
+        if (!replaced)
+            MessageBoxW(hDlg, L"Introuvable.", APP_NAME, MB_ICONINFORMATION);
+        return;
+    }
+    /* Premier resultat strictement apres la position de reference.      */
+    for (i = 0; i < g_count; i++) {
+        FIND_RESULT *r = &g_results[i];
+        if (r->bookIdx > bookIdx ||
+            (r->bookIdx == bookIdx && noteIdx >= 0 &&
+             (r->noteIdx > noteIdx ||
+              (r->noteIdx == noteIdx && r->start >= start)))) {
+            next = i;
+            break;
         }
     }
-    do_find(hDlg, TRUE);
+    find_goto(next < 0 ? 0 : next);
 }
 
-void do_replace_all(HWND hDlg)
+/* Remplace toutes les occurrences dans l'editeur (note affichee).       */
+static int replace_in_edit(const WCHAR *what, const WCHAR *repl)
 {
-    WCHAR what[256], repl[256];
-    WCHAR *text;
-    int len, pos = 0, f, wlen, rlen, count = 0;
-    BOOL matchCase;
-    CHARRANGE cr;
+    int count = 0, pos = 0;
+    int wlen = lstrlenW(what), rlen = lstrlenW(repl);
 
-    if (!g_hEdit) return;
-    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
-    GetWindowTextW(GetDlgItem(hDlg, IDF_REPL), repl, 256);
-    wlen = lstrlenW(what);
-    rlen = lstrlenW(repl);
-    if (!wlen) return;
-    matchCase = IsDlgButtonChecked(hDlg, IDF_CASE) == BST_CHECKED;
     for (;;) {
+        WCHAR *text;
+        int len, f;
+        CHARRANGE cr;
+
         text = edit_full_text(&len);
         if (!text) break;
-        f = find_from(text, len, pos, TRUE, matchCase, what);
+        f = find_from(text, len, pos, TRUE, FALSE, what);
         free(text);
         if (f < 0) break;
         cr.cpMin = f;
@@ -306,20 +446,34 @@ void do_replace_all(HWND hDlg)
         pos = f + rlen;
         count++;
     }
-    if (IsDlgButtonChecked(hDlg, IDF_DOC) == BST_CHECKED) {
-        BOOK *b = cur_book();
+    return count;
+}
+
+/* Remplace toutes les occurrences dans TOUS les onglets.                */
+void do_replace_all(HWND hDlg)
+{
+    WCHAR what[256], repl[256];
+    int bi, count = 0;
+
+    if (!g_hEdit) return;
+    GetWindowTextW(GetDlgItem(hDlg, IDF_FIND), what, 256);
+    GetWindowTextW(GetDlgItem(hDlg, IDF_REPL), repl, 256);
+    if (!what[0]) return;
+
+    for (bi = 0; bi < g_nBooks; bi++) {
+        BOOK *b = g_books[bi];
         NOTE **arr = NULL;
         int n = 0, cap = 0, i;
-        if (b) {
-            doc_flatten(&b->root, &arr, &n, &cap);
-            for (i = 0; i < n; i++) {
-                int c;
-                if (arr[i] == g_curNote) continue;
-                c = doc_replace_in_note(arr[i], what, repl, matchCase);
-                if (c) count += c;
-            }
-            free(arr);
+
+        doc_flatten(&b->root, &arr, &n, &cap);
+        for (i = 0; i < n; i++) {
+            NOTE *note = arr[i];
+            if (bi == g_curBook && note == g_curNote)
+                count += replace_in_edit(what, repl);
+            else
+                count += doc_replace_in_note(note, what, repl);
         }
+        free(arr);
     }
     if (!count) {
         MessageBoxW(hDlg, L"Introuvable.", APP_NAME, MB_ICONINFORMATION);
@@ -327,6 +481,8 @@ void do_replace_all(HWND hDlg)
         g_dirty = TRUE;
         update_title();
     }
+    find_collect(what);
+    find_populate_list(hDlg);
 }
 
 LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
@@ -354,6 +510,7 @@ LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         break;
 
     case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
         if (g_dark && g_hbrCtl) {
             SetBkColor((HDC)w, RGB(43, 43, 43));
             SetTextColor((HDC)w, RGB(240, 240, 240));
@@ -364,26 +521,15 @@ LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     case WM_COMMAND:
         switch (LOWORD(w)) {
         case IDOK:
-        case IDF_NEXT:  do_find(h, TRUE); return 0;
-        case IDF_PREV:  do_find(h, FALSE); return 0;
+        case IDF_NEXT:  find_search(h); return 0;
+        case IDF_PREV:  find_step(1); return 0;
+        case IDF_PREV2: find_step(-1); return 0;
         case IDF_REPL1: do_replace(h); return 0;
         case IDF_REPLALL: do_replace_all(h); return 0;
-        case IDF_CASE:
-        case IDF_CASEL: {
-            HWND cb = GetDlgItem(h, IDF_CASE);
-            BOOL on;
-            if (LOWORD(w) == IDF_CASEL) {
-                on = (IsDlgButtonChecked(h, IDF_CASE) != BST_CHECKED);
-                SendMessageW(cb, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
-            }
+        case IDF_LIST:
+            if (HIWORD(w) == LBN_SELCHANGE)
+                find_goto(ListBox_GetCurSel(GetDlgItem(h, IDF_LIST)));
             return 0;
-        }
-        case IDF_DOC: {
-            HWND cb = GetDlgItem(h, IDF_DOC);
-            BOOL on = (IsDlgButtonChecked(h, IDF_DOC) != BST_CHECKED);
-            SendMessageW(cb, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
-            return 0;
-        }
         case IDCANCEL:
             g_hFind = NULL;
             DestroyWindow(h);
@@ -407,7 +553,6 @@ void find_open(void)
 {
     static BOOL registered = FALSE;
     RECT rc;
-    HWND c;
     MSG msg;
     CHARRANGE cr;
     WCHAR sel[256];
@@ -430,7 +575,7 @@ void find_open(void)
         registered = TRUE;
     }
 
-    rc.left = 0; rc.top = 0; rc.right = 384; rc.bottom = 184;
+    rc.left = 0; rc.top = 0; rc.right = 384; rc.bottom = 324;
     AdjustWindowRectEx(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
 
     g_hFind = CreateWindowExW(0, FIND_CLASS, L"Rechercher / Remplacer",
@@ -440,44 +585,41 @@ void find_open(void)
     if (!g_hFind) return;
 
     prefs_ctl(g_hFind, L"STATIC", L"Rechercher :", 0, 14, 16, 90, 18, 0);
-    c = prefs_ctl(g_hFind, L"EDIT", L"",
+    prefs_ctl(g_hFind, L"EDIT", L"",
         WS_TABSTOP | ES_AUTOHSCROLL, 110, 12, 260, 24, IDF_FIND);
     prefs_ctl(g_hFind, L"STATIC", L"Remplacer par :", 0, 14, 46, 90, 18, 0);
     prefs_ctl(g_hFind, L"EDIT", L"",
         WS_TABSTOP | ES_AUTOHSCROLL, 110, 42, 260, 24, IDF_REPL);
-    c = prefs_ctl(g_hFind, L"BUTTON", L"",
-        WS_TABSTOP | BS_AUTOCHECKBOX, 14, 76, 20, 18, IDF_CASE);
-    {
-        FN_SETWINDOWTHEME swt = theme_set_window_theme();
-        if (swt && g_dark) swt(c, L"DarkMode_Explorer", NULL);
-    }
-    prefs_ctl(g_hFind, L"STATIC", L"Respecter la casse",
-        SS_NOTIFY, 42, 77, 180, 18, IDF_CASEL);
-    c = prefs_ctl(g_hFind, L"BUTTON", L"",
-        WS_TABSTOP | BS_AUTOCHECKBOX, 232, 76, 20, 18, IDF_DOC);
-    {
-        FN_SETWINDOWTHEME swt = theme_set_window_theme();
-        if (swt && g_dark) swt(c, L"DarkMode_Explorer", NULL);
-    }
-    prefs_ctl(g_hFind, L"STATIC", L"Dans tout l'onglet",
-        SS_NOTIFY, 260, 77, 110, 18, IDF_DOC);
+    prefs_ctl(g_hFind, L"STATIC", L"Resultats (tous les onglets) :",
+        0, 14, 76, 260, 18, 0);
+    prefs_ctl(g_hFind, L"LISTBOX", L"",
+        WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY,
+        14, 96, 356, 140, IDF_LIST);
 
+    prefs_ctl(g_hFind, L"BUTTON", L"Rechercher",
+        WS_TABSTOP | BS_OWNERDRAW | BS_DEFPUSHBUTTON, 14, 248, 110, 28, IDF_NEXT);
     prefs_ctl(g_hFind, L"BUTTON", L"Suivant",
-        WS_TABSTOP | BS_OWNERDRAW | BS_DEFPUSHBUTTON, 14, 104, 110, 28, IDF_NEXT);
+        WS_TABSTOP | BS_OWNERDRAW, 130, 248, 110, 28, IDF_PREV);
     prefs_ctl(g_hFind, L"BUTTON", L"Precedent",
-        WS_TABSTOP | BS_OWNERDRAW, 130, 104, 110, 28, IDF_PREV);
+        WS_TABSTOP | BS_OWNERDRAW, 246, 248, 124, 28, IDF_PREV2);
     prefs_ctl(g_hFind, L"BUTTON", L"Remplacer",
-        WS_TABSTOP | BS_OWNERDRAW, 246, 104, 124, 28, IDF_REPL1);
+        WS_TABSTOP | BS_OWNERDRAW, 14, 284, 110, 28, IDF_REPL1);
     prefs_ctl(g_hFind, L"BUTTON", L"Remplacer tout",
-        WS_TABSTOP | BS_OWNERDRAW, 14, 140, 110, 28, IDF_REPLALL);
+        WS_TABSTOP | BS_OWNERDRAW, 130, 284, 110, 28, IDF_REPLALL);
     prefs_ctl(g_hFind, L"BUTTON", L"Fermer",
-        WS_TABSTOP | BS_OWNERDRAW, 246, 140, 124, 28, IDCANCEL);
+        WS_TABSTOP | BS_OWNERDRAW, 246, 284, 124, 28, IDCANCEL);
 
     SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
     if (cr.cpMax > cr.cpMin && cr.cpMax - cr.cpMin < 256) {
         sel[0] = 0;
         if (SendMessageW(g_hEdit, EM_GETSELTEXT, 0, (LPARAM)sel))
             SetWindowTextW(GetDlgItem(g_hFind, IDF_FIND), sel);
+    }
+    {
+        WCHAR what[256];
+        GetWindowTextW(GetDlgItem(g_hFind, IDF_FIND), what, 256);
+        if (g_count > 0 && lstrcmpiW(what, g_lastTerm) == 0)
+            find_populate_list(g_hFind);
     }
     SetFocus(GetDlgItem(g_hFind, IDF_FIND));
     SendMessageW(GetDlgItem(g_hFind, IDF_FIND), EM_SETSEL, 0, -1);
@@ -486,6 +628,10 @@ void find_open(void)
     ShowWindow(g_hFind, SW_SHOW);
 
     while (g_hFind && GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_F3) {
+            find_step((GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1);
+            continue;
+        }
         if (!IsDialogMessageW(g_hFind, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
