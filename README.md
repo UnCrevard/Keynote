@@ -67,7 +67,10 @@ Lancer `build-msvc.bat` depuis un *Developer Command Prompt*.
 | Gras / Italique / Souligne | Ctrl+B / Ctrl+I / Ctrl+U |
 | Renommer une note     | F2            |
 | Supprimer une note    | Suppr         |
+| Supprimer la ligne en cours | Ctrl+Suppr |
+| Rechercher / Remplacer | Ctrl+F / Ctrl+H |
 | Occurrence suivante / precedente (recherche) | F3 / Maj+F3 |
+| Trier les lignes selectionnees | Ctrl+Maj+S |
 | Renommer un onglet    | double-clic sur l'onglet |
 
 ## Format .notes

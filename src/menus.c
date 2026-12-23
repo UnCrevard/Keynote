@@ -320,10 +320,6 @@ void build_menus(void)
     m = CreatePopupMenu();
     menu_item(m, IDM_PREF_DIALOG, L"&Parametres...");
     menu_popup(m, L"Param&etres");
-
-    m = CreatePopupMenu();
-    menu_item(m, IDM_ABOUT, L"&A propos de MiniNote...");
-    menu_popup(m, L"&?");
 }
 
 void build_accel(void)
@@ -354,6 +350,9 @@ void build_accel(void)
         { FVIRTKEY | FALT,            VK_RIGHT,  IDM_NOTE_RIGHT },
         { FVIRTKEY,                   VK_F3,     IDM_FIND_NEXT },
         { FVIRTKEY | FSHIFT,          VK_F3,     IDM_FIND_PREV },
+        { FVIRTKEY | FCONTROL,        'H',       IDM_EDIT_FIND },
+        { FVIRTKEY | FCONTROL,        VK_DELETE, IDM_EDIT_DEL_LINE },
+        { FVIRTKEY | FCONTROL | FSHIFT, 'S',     IDM_EDIT_SORT },
     };
     g_hAccel = CreateAcceleratorTableW(acc, sizeof(acc) / sizeof(acc[0]));
 }

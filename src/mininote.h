@@ -93,6 +93,7 @@ enum {
     IDM_FILE_CLOSE, IDM_EXIT,
     IDM_EDIT_UNDO, IDM_EDIT_CUT, IDM_EDIT_COPY, IDM_EDIT_PASTE,
     IDM_EDIT_DEL, IDM_EDIT_ALL, IDM_EDIT_SORT, IDM_EDIT_DUP, IDM_EDIT_FIND,
+    IDM_EDIT_DEL_LINE,
     IDM_TAB_NEW, IDM_TAB_REN, IDM_TAB_DEL, IDM_TAB_NEXT, IDM_TAB_PREV,
     IDM_TAB_EXPORT, IDM_TAB_IMPORT,
     IDM_NOTE_NEW, IDM_NOTE_SUB, IDM_NOTE_REN, IDM_NOTE_DEL,
@@ -101,7 +102,6 @@ enum {
     IDM_FMT_BOLD, IDM_FMT_ITAL, IDM_FMT_UND, IDM_FMT_COLOR, IDM_FMT_FONT,
     IDM_FMT_RESET,
     IDM_VIEW_WRAP,
-    IDM_ABOUT,
     IDM_PREF_DIALOG,
     IDM_FIND_NEXT, IDM_FIND_PREV
 };
@@ -272,6 +272,7 @@ void fmt_face_from_combo(void);
 void fmt_size_from_combo(void);
 void fmt_dup_line(void);
 void fmt_sort_lines(void);
+void edit_delete_line(void);
 BOOL autoindent_apply(void);
 COLORREF toolbar_ink_color(void);
 COLORREF toolbar_bk_color(void);

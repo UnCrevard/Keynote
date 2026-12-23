@@ -1006,6 +1006,32 @@ void fmt_dup_line(void)
     free(ins);
 }
 
+/* Supprime la ligne courant (contenu + saut de ligne), Ctrl+Suppr.      */
+void edit_delete_line(void)
+{
+    CHARRANGE cr;
+    LRESULT ln, ls, next, total, pos;
+
+    if (!g_hEdit) return;
+    SendMessageW(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+    ln = SendMessageW(g_hEdit, EM_LINEFROMCHAR, (WPARAM)cr.cpMin, 0);
+    ls = SendMessageW(g_hEdit, EM_LINEINDEX, (WPARAM)ln, 0);
+    if (ls < 0) return;
+    next = SendMessageW(g_hEdit, EM_LINEINDEX, (WPARAM)(ln + 1), 0);
+    total = SendMessageW(g_hEdit, WM_GETTEXTLENGTH, 0, 0);
+    if (total <= 0) return;
+    if (next >= 0) {
+        pos = ls;
+        SendMessageW(g_hEdit, EM_SETSEL, (WPARAM)pos, (LPARAM)next);
+    } else {
+        pos = ls > 0 ? ls - 1 : 0;
+        SendMessageW(g_hEdit, EM_SETSEL, (WPARAM)pos, (LPARAM)total);
+    }
+    SendMessageW(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)L"");
+    g_dirty = TRUE;
+    update_title();
+}
+
 /* Tri les lignes de la selection (ordre alphabetique, insensible a la casse) */
 void fmt_sort_lines(void)
 {

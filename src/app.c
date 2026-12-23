@@ -1282,6 +1282,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         }
         case IDM_EDIT_SORT: fmt_sort_lines(); break;
         case IDM_EDIT_DUP: fmt_dup_line(); break;
+        case IDM_EDIT_DEL_LINE: edit_delete_line(); break;
         case IDM_EDIT_FIND: find_open(); break;
         case IDM_FIND_NEXT: find_step(1); break;
         case IDM_FIND_PREV: find_step(-1); break;
@@ -1328,13 +1329,6 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_TAB_EXPORT: tab_export(); break;
         case IDM_TAB_IMPORT: tab_import(); break;
         case IDM_PREF_DIALOG: settings_open(); break;
-        case IDM_ABOUT:
-            MessageBoxW(h,
-                L"MiniNote - notes hierarchiques en RTF.\n\n"
-                L"Onglets, arbre de notes, editeur RichEdit (RTF).\n"
-                L"Inspire de KeyNote.",
-                APP_NAME, MB_OK | MB_ICONINFORMATION);
-            break;
         default:
             if ((HWND)l == g_hFontCombo && HIWORD(w) == CBN_SELCHANGE) {
                 fmt_face_from_combo();
