@@ -210,6 +210,7 @@ void do_replace_all(HWND hDlg);
 LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM w, LPARAM l);
 void find_open(void);
 void wrap_apply(void);
+void edit_set_wrap(BOOL wrap);
 void menu_item(HMENU m, UINT id, const WCHAR *txt);
 void menu_sep(HMENU m);
 void menu_popup(HMENU m, const WCHAR *txt);

@@ -1280,7 +1280,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         case IDM_EDIT_FIND: find_open(); break;
         case IDM_FIND_NEXT: find_step(1); break;
         case IDM_FIND_PREV: find_step(-1); break;
-        case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; wrap_apply(); break;
+        case IDM_VIEW_WRAP: g_wordWrap = !g_wordWrap; edit_set_wrap(g_wordWrap); break;
         case IDM_FMT_COLOR: fmt_color(); break;
         case IDM_FMT_FONT:  fmt_font(); break;
         case IDM_FMT_RESET: fmt_reset(); break;

@@ -642,37 +642,89 @@ void find_open(void)
     SetFocus(g_hEdit);
 }
 
-/* Retour automatique a la ligne, controle par EM_SETRECT (rectangle de
-   formatage), message traite dynamiquement par RichEdit — Msftedit
-   ignore les changements de GWL_STYLE apres la creation, donc le toggle
-   ne peut pas passer par les styles seuls. Wrap actif : rectangle =
-   client - padding. Wrap desactive : rectangle elargi bien au-dela de la
-   fenetre pour que le texte ne soit plus wrapper. Les styles
-   ES_AUTOHSCROLL/WS_HSCROLL sont egalement ajestes au cas où.            */
+/* Rectangle de formatage de l'editeur : client moins le padding interieur.
+   Ne change PAS le wrap, qui est gere par edit_set_wrap (recreation du
+   controle, Msftedit ignore GWL_STYLE et EM_SETRECT ne desactive pas
+   le wrap une fois le controle cree).                                      */
 void wrap_apply(void)
 {
     RECT rc;
-    LONG style, newStyle;
 
     if (!g_hEdit) return;
-    style = (LONG)GetWindowLongPtrW(g_hEdit, GWL_STYLE);
-    if (g_wordWrap) {
-        GetClientRect(g_hEdit, &rc);
-        /* fenetre pas encore dimensionnee : garder le wrap natif par defaut */
-        if (rc.right - rc.left <= 2 * EDIT_PAD || rc.bottom - rc.top <= 2 * EDIT_PAD)
-            return;
-        rc.left += EDIT_PAD;  rc.right -= EDIT_PAD;
-        rc.top += EDIT_PAD;   rc.bottom -= EDIT_PAD;
-        newStyle = style & ~(ES_AUTOHSCROLL | WS_HSCROLL);
-    } else {
-        rc.left = 0;  rc.top = 0;
-        rc.right = 30000; rc.bottom = 30000;
-        newStyle = style | (ES_AUTOHSCROLL | WS_HSCROLL);
-    }
-    if (newStyle != style)
-        SetWindowLongPtrW(g_hEdit, GWL_STYLE, newStyle);
+    GetClientRect(g_hEdit, &rc);
+    if (rc.right - rc.left <= 2 * EDIT_PAD || rc.bottom - rc.top <= 2 * EDIT_PAD)
+        return;
+    rc.left += EDIT_PAD;  rc.right -= EDIT_PAD;
+    rc.top += EDIT_PAD;   rc.bottom -= EDIT_PAD;
     SendMessageW(g_hEdit, EM_SETRECT, 0, (LPARAM)&rc);
-    InvalidateRect(g_hEdit, NULL, TRUE);
+}
+
+static BOOL g_editNoWrap = FALSE;   /* etat de wrap du controle actuel     */
+
+/* Bascule wrap / no-wrap. Msftedit ignore les changements de GWL_STYLE
+   apres la creation et EM_SETRECT ne desactive pas le wrap : la seule
+   methode fiable est de recrer le controle avec les styles appropriate(s),
+   en preservant position, contenu RTF, selection et reglages.            */
+void edit_set_wrap(BOOL wrap)
+{
+    BOOL noWrap = !wrap;
+    WCHAR richCls[64];
+    RECT rc;
+    CHARRANGE cr;
+    DWORD style, exStyle;
+    LONG eventMask;
+    CHARFORMAT2W cf;
+    HWND old, newEdit;
+    BOOL hadFocus;
+
+    if (!g_hEdit || g_editNoWrap == noWrap) return;
+    old = g_hEdit;
+    hadFocus = (GetFocus() == old);
+
+    GetClassNameW(old, richCls, 64);
+    GetWindowRect(old, &rc);
+    MapWindowPoints(NULL, g_hMain, (POINT *)&rc, 2);
+    SendMessageW(old, EM_EXGETSEL, 0, (LPARAM)&cr);
+    eventMask = (LONG)SendMessageW(old, EM_GETEVENTMASK, 0, 0);
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    SendMessageW(old, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+    exStyle = (DWORD)GetWindowLongPtrW(old, GWL_EXSTYLE);
+
+    note_capture();   /* fige le contenu dans g_curNote->rtf */
+
+    style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL |
+            ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL;
+    if (noWrap) style |= ES_AUTOHSCROLL | WS_HSCROLL;
+
+    newEdit = CreateWindowExW(exStyle, richCls, L"", style,
+        rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+        g_hMain, (HMENU)(INT_PTR)3, g_hInst, NULL);
+    if (!newEdit) return;
+
+    SendMessageW(newEdit, EM_SETEVENTMASK, 0, (LPARAM)eventMask);
+    SendMessageW(newEdit, EM_AUTOURLDETECT, TRUE, 0);
+    SendMessageW(newEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFF0);
+    SendMessageW(newEdit, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+    SendMessageW(newEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)g_editBk);
+    if (g_curNote && g_curNote->rtf && g_curNote->rtfLen) {
+        INBUF in;
+        EDITSTREAM es;
+        in.p = g_curNote->rtf; in.len = g_curNote->rtfLen; in.pos = 0;
+        memset(&es, 0, sizeof(es));
+        es.dwCookie = (DWORD_PTR)&in;
+        es.pfnCallback = stream_in_cb;
+        SendMessageW(newEdit, EM_STREAMIN, SF_RTF, (LPARAM)&es);
+    }
+    SendMessageW(newEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SendMessageW(newEdit, EM_SCROLLCARET, 0, 0);
+
+    g_hEdit = newEdit;
+    g_editNoWrap = noWrap;
+    DestroyWindow(old);
+    if (hadFocus) SetFocus(newEdit);
+    layout();
+    wrap_apply();
 }
 
 /* Copie une chaine dans le presse-papiers (CF_UNICODETEXT) */
