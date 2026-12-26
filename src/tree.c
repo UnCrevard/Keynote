@@ -176,6 +176,7 @@ void note_show(NOTE *n)
     }
     SendMessageW(g_hEdit, EM_SETBKGNDCOLOR, 0,
         (n && n->hasBg) ? n->bg : g_defBk);
+    wrap_apply();   /* le chargement RTF peut reinitialiser la mise en page */
     if (n) {
         CHARRANGE cr;
         cr.cpMin = n->selStart;

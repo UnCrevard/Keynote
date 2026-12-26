@@ -642,22 +642,37 @@ void find_open(void)
     SetFocus(g_hEdit);
 }
 
-/* Retour automatique a la ligne : on joue sur le style ES_AUTOHSCROLL.
-   Sans ES_AUTOHSCROLL le RichEdit wrappe nativement a la largeur de la
-   fenetre (ET EM_SETRECT dans layout() fixe la largeur de formatage avec
-   le padding) ; avec ES_AUTOHSCROLL il scrolle horizontalement sans
-   wrapper. EM_SETTARGETDEVICE ne doit pas etre utilise ici : son lParam
-   attend un pointeur, pas une largeur en twips.                          */
+/* Retour automatique a la ligne, controle par EM_SETRECT (rectangle de
+   formatage), message traite dynamiquement par RichEdit — Msftedit
+   ignore les changements de GWL_STYLE apres la creation, donc le toggle
+   ne peut pas passer par les styles seuls. Wrap actif : rectangle =
+   client - padding. Wrap desactive : rectangle elargi bien au-dela de la
+   fenetre pour que le texte ne soit plus wrapper. Les styles
+   ES_AUTOHSCROLL/WS_HSCROLL sont egalement ajestes au cas où.            */
 void wrap_apply(void)
 {
-    LONG style = (LONG)GetWindowLongPtrW(g_hEdit, GWL_STYLE);
-    LONG newStyle = g_wordWrap ? (style & ~ES_AUTOHSCROLL)
-                               : (style | ES_AUTOHSCROLL);
+    RECT rc;
+    LONG style, newStyle;
 
-    if (newStyle != style) {
-        SetWindowLongPtrW(g_hEdit, GWL_STYLE, newStyle);
-        InvalidateRect(g_hEdit, NULL, TRUE);
+    if (!g_hEdit) return;
+    style = (LONG)GetWindowLongPtrW(g_hEdit, GWL_STYLE);
+    if (g_wordWrap) {
+        GetClientRect(g_hEdit, &rc);
+        /* fenetre pas encore dimensionnee : garder le wrap natif par defaut */
+        if (rc.right - rc.left <= 2 * EDIT_PAD || rc.bottom - rc.top <= 2 * EDIT_PAD)
+            return;
+        rc.left += EDIT_PAD;  rc.right -= EDIT_PAD;
+        rc.top += EDIT_PAD;   rc.bottom -= EDIT_PAD;
+        newStyle = style & ~(ES_AUTOHSCROLL | WS_HSCROLL);
+    } else {
+        rc.left = 0;  rc.top = 0;
+        rc.right = 30000; rc.bottom = 30000;
+        newStyle = style | (ES_AUTOHSCROLL | WS_HSCROLL);
     }
+    if (newStyle != style)
+        SetWindowLongPtrW(g_hEdit, GWL_STYLE, newStyle);
+    SendMessageW(g_hEdit, EM_SETRECT, 0, (LPARAM)&rc);
+    InvalidateRect(g_hEdit, NULL, TRUE);
 }
 
 /* Copie une chaine dans le presse-papiers (CF_UNICODETEXT) */

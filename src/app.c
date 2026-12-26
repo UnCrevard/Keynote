@@ -836,12 +836,6 @@ void layout(void)
     MoveWindow(g_hTree, 0, y, tw, h, TRUE);
     MoveWindow(g_hSplit, tw, y, SPLIT_W, h, TRUE);
     MoveWindow(g_hEdit, tw + SPLIT_W, y, ew, h, TRUE);
-    GetClientRect(g_hEdit, &rc);
-    if (rc.right - rc.left > 2 * EDIT_PAD && rc.bottom - rc.top > 2 * EDIT_PAD) {
-        rc.left += EDIT_PAD;  rc.right -= EDIT_PAD;
-        rc.top += EDIT_PAD;   rc.bottom -= EDIT_PAD;
-        SendMessageW(g_hEdit, EM_SETRECT, 0, (LPARAM)&rc);
-    }
     /* la largeur de wrap depend de la taille du client : reapply */
     wrap_apply();
 }
@@ -1139,7 +1133,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
             richCls = L"RichEdit20W";
         }
         g_hEdit = CreateWindowExW(0, richCls, NULL,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL | WS_HSCROLL |
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL |
             ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
             g_treeWidth + SPLIT_W, client_y(),
             (rc.right > g_treeWidth + SPLIT_W) ? rc.right - g_treeWidth - SPLIT_W : 0,
