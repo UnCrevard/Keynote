@@ -642,28 +642,22 @@ void find_open(void)
     SetFocus(g_hEdit);
 }
 
-/* Retour automatique a la ligne dans l'editeur : EM_SETTARGETDEVICE
-   pilote seul la largeur de formatage (EM_SETRECT ne fait que decaler
-   l'origine) ; il faut donc lui passer client - 2*EDIT_PAD en twips.  */
+/* Retour automatique a la ligne : on joue sur le style ES_AUTOHSCROLL.
+   Sans ES_AUTOHSCROLL le RichEdit wrappe nativement a la largeur de la
+   fenetre (ET EM_SETRECT dans layout() fixe la largeur de formatage avec
+   le padding) ; avec ES_AUTOHSCROLL il scrolle horizontalement sans
+   wrapper. EM_SETTARGETDEVICE ne doit pas etre utilise ici : son lParam
+   attend un pointeur, pas une largeur en twips.                          */
 void wrap_apply(void)
 {
-    RECT rc;
-    HDC dc;
-    int ppx, w = 1;
+    LONG style = (LONG)GetWindowLongPtrW(g_hEdit, GWL_STYLE);
+    LONG newStyle = g_wordWrap ? (style & ~ES_AUTOHSCROLL)
+                               : (style | ES_AUTOHSCROLL);
 
-    if (g_wordWrap) {
-        GetClientRect(g_hEdit, &rc);
-        w = rc.right - rc.left - 2 * EDIT_PAD;
-        if (w < 1) w = 1;
-        dc = GetDC(g_hEdit);
-        ppx = GetDeviceCaps(dc, LOGPIXELSX);
-        ReleaseDC(g_hEdit, dc);
-        w = MulDiv(w, 1440, ppx);
+    if (newStyle != style) {
+        SetWindowLongPtrW(g_hEdit, GWL_STYLE, newStyle);
+        InvalidateRect(g_hEdit, NULL, TRUE);
     }
-    /* 0,largeur = wrap a largeur donnee ; 0,1 = pas de wrap */
-    SendMessageW(g_hEdit, EM_SETTARGETDEVICE, 0,
-        g_wordWrap ? (LPARAM)w : 1);
-    InvalidateRect(g_hEdit, NULL, TRUE);
 }
 
 /* Copie une chaine dans le presse-papiers (CF_UNICODETEXT) */
